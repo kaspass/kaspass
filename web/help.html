@@ -88,7 +88,7 @@
       <h3>On a phone</h3>
       <ol>
         <li>Get the free <b>Kaspire</b> app from <a id="appLink" href="https://kaspire.kaslab.space" target="_blank" rel="noopener">kaspire.kaslab.space</a>. It's on Android for now; on an iPhone, use a computer instead until the app arrives.</li>
-        <li>Create a wallet. Write down the recovery words and keep them somewhere safe and offline. They're the only way back into your wallet, and your membership lives there.</li>
+        <li>Create a wallet. Write down the recovery words and keep them somewhere safe and offline. They're the only way back into your wallet, and that wallet is what owns your membership.</li>
         <li>Put some KAS in it (<a href="#kas">how</a>).</li>
         <li>On the membership page, tap <span class="ui">Sign in with the Kaspire app</span>. Approve in the app, then come back to the page.</li>
       </ol>
@@ -179,10 +179,10 @@
     <p>If the plan allows it: <span class="ui">Manage your membership</span>, then <span class="ui">Give it to someone else</span>, and paste their Kaspa address. They get the rest of your time and you lose access. This can't be undone. Some creators receive a small fee when a membership changes hands; the page shows it first.</p>
   </section>
 
-  <section id="qr">
-    <h2>Pay from another wallet (QR code)</h2>
+  <section id="qr" hidden>
+    <h2>Pay from another wallet (QR code): test networks only for now</h2>
     <p>If your KAS is in another wallet or on an exchange, sign in with Kaspire, pick a plan, and choose <span class="ui">Pay from another wallet (QR code)</span>. Scan the code with that wallet (or copy the address and amount) and send the exact amount. The page finishes by itself.</p>
-    <p>The membership goes to the wallet you're signed in with. Your payment is held safely until it becomes your membership. If it can't (too little, or too late), it comes back to your signed-in wallet automatically within the hour.</p>
+    <p>The membership goes to the wallet you're signed in with. Your payment is held safely until it becomes your membership. If it can't (too little, or too late), it comes back to your signed-in wallet automatically after about an hour.</p>
   </section>
 
   <section id="money">
@@ -200,7 +200,7 @@
       <li><b>"We're still loading the latest payments":</b> wait a minute and try again.</li>
       <li><b>"You've been signed out":</b> sign in again.</li>
       <li><b>"Your payment was sent and is still being confirmed":</b> don't pay again. Refresh the page in a minute.</li>
-      <li><b>New phone or computer:</b> install Kaspire and restore your wallet with its recovery words. Your membership is still in it.</li>
+      <li><b>New phone or computer:</b> install Kaspire and restore your wallet with its recovery words. That wallet still owns your membership, so it shows again as soon as you sign in.</li>
       <li><b>Still stuck?</b> <!--contact-->Write to {contact} and say which message you saw.<!--/contact--><!--nocontact-->Ask the creator: their links are under their name on the membership page. Say which message you saw.<!--/nocontact--></li>
     </ul>
   </section>
@@ -208,6 +208,6 @@
   </main>
   <footer>Need more? <a href="/guide">The full KasPass guide</a> · Powered by <a href="https://kaspass.app/" target="_blank" rel="noopener">KasPass</a> · <a href="https://github.com/kaspass/kaspass" target="_blank" rel="noopener">source code</a><br><span class="netnote">Test network only. New software, not yet reviewed by an outside security firm.</span></footer>
 </div>
-<script src="/assets/help.js?v=63"></script>
+<script src="/assets/help.js?v=64"></script>
 </body>
 </html>

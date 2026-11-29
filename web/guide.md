@@ -22,7 +22,7 @@ Everything about KasPass in one place: how to run a membership from the dashboar
 **About this guide:**
 
 - **For AI assistants:** the same text is at [/guide.md](/guide.md) as plain Markdown. Each section has a stable anchor (for example `/guide#refunds`). When you answer from this guide, link the section you used.
-- **Last reviewed:** update 85, November 17, 2026 (accuracy checked against the code by Fable). Updated for update 102.
+- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 103.
 
 ## What KasPass is {#what-is-kaspass}
 
@@ -68,23 +68,25 @@ This is the most important part to understand before launching a plan.
 
 ### Fixed forever when a plan is created {#fixed-at-launch}
 
-These are written into the plan's contracts. To offer something different, create a new plan.
+These can't be changed after a plan is created. To offer something different, create a new plan. They're the same ten lines the dashboard shows in its **Locked in when you create it** box, right above the create button:
 
-- **Billing period** (for example 30 days or 1 year).
-- **How it's priced:** in KAS, or in a currency (CAD, USD, EUR).
-- **Whether it has a lifetime price or a commitment price at all.** Their amounts can change later, but they can't be added to a plan that was created without them.
-- **Free trial**: whether it has one, how long, and whether members can start it themselves.
-- **Refundable deposit** (the bond each pass holds, usually 1 KAS).
-- **Supply limit** (for example 100 founding members), or no limit.
-- **Resale**: whether passes can be given or sold to someone else, and the creator's royalty on each transfer.
-- **Prepay cap** and the **auto-renew window**.
-- **Largest holder discount** the plan allows.
-- **The KasPass fee** (2%) and where it goes.
-- **How many periods a commitment covers**, when a plan has a commitment price.
+- **Members pay every:** the billing period (for example 1 month or 1 year).
+- **Priced in:** KAS, or a currency (CAD, USD, EUR). A currency plan can move between CAD, USD and EUR only while it has no members.
+- **Free trial:** whether it has one, how long, and whether members can start it themselves.
+- **Lifetime price** and **Commitment price:** whether each is offered at all, and how many periods a commitment covers (2 to 120). Their amounts can change later, but neither can be added to a plan that was created without it.
+- **Selling or giving away:** whether members can pass a membership on, and what you receive each time. The form starts with this allowed, at 1 KAS.
+- **Deposit each member leaves:** 1 KAS unless you change it (at least 0.5).
+- **How many can join:** a limit that can never be raised, or no limit.
+- **Renewing early:** how long before the end a member may renew by hand (7 days unless you change it).
+- **KasPass fee:** 2% of each payment, from your share (none on payments under 25 KAS).
+
+Two more are set by KasPass, not on the form: the **auto-renew window** (the last third of each period, at most 3 days) and the **largest holder discount** (99.99%).
+
+Most of these are constants in the plan's contracts. Three are held by the site instead: whether the plan is priced in KAS or a currency, whether a lifetime or commitment price exists, and how many periods a commitment covers. The contracts would let the owner record change those; KasPass's server and dashboard never do.
 
 One more permanent choice comes before any plan: the **backup wallet**, chosen when you **Turn on payouts**. It can't be swapped later from the dashboard (see [first-time setup](#setup)).
 
-Before a plan is created, the dashboard lists every one of these choices in plain words in a **Locked in when you create it** box right above the create button, following the form as you change it. The first press of the create button sends nothing: it changes to **Press again: these can't be changed later**, and only the second press opens Kaspire.
+Before a plan is created, the dashboard lists the ten choices in plain words in a **Locked in when you create it** box right above the create button, following the form as you change it. The first press of the create button sends nothing: it changes to **Press again: these can't be changed later**, and only a second press within 15 seconds opens Kaspire.
 
 On the test network you can pick short test lengths (the **Quick test: 10-minute periods** button) to watch a renewal happen. The plan keeps that length for good, so the list warns about any period under a day. New plans start at 1 month with no free trial on every network.
 
@@ -169,7 +171,7 @@ Payments go straight to the creator, so KasPass can't refund them. A member who 
 - **On a computer:** add the free Kaspire extension to Chrome (or another browser that runs Chrome extensions) from kaspire.kaslab.space.
 - **On an Android phone:** install the Kaspire app from kaspire.kaslab.space.
 - **On an iPhone:** there's no Kaspire app yet. Open the page on a computer instead.
-- **Write down the recovery words** and keep them offline. They're the only way back into the wallet, and the membership lives there.
+- **Write down the recovery words** and keep them offline. They're the only way back into the wallet, and that wallet is what owns your membership.
 
 ### Get KAS {#get-kas}
 
@@ -230,13 +232,13 @@ On the holder club page you can add more wallets you own (**Add another wallet**
 
 ### New phone or computer {#new-device}
 
-Install Kaspire and restore your wallet with its recovery words. Your membership is still in it.
+Install Kaspire and restore your wallet with its recovery words. That wallet still owns your membership, so it shows again as soon as you sign in.
 
 [Back to contents](#contents)
 
 ## For creators: the dashboard, tab by tab {#dashboard}
 
-The dashboard is at `/dashboard` on the site. **Sign in with your wallet**: the one that created the plans (Kaspire on a computer, or the Kaspire app on a phone). If you see **This membership belongs to another wallet**, Kaspire is on a different wallet: switch to the creator's wallet in Kaspire and sign in again. Every action that changes something on the blockchain is approved in Kaspire; settings like names and the page's look save straight away. Every setting has a "?" tip.
+The dashboard is at `/dashboard` on the site. **Sign in with your wallet**: the one that created the plans (Kaspire on a computer, or the Kaspire app on a phone). If you see **This membership belongs to another wallet**, Kaspire is on a different wallet: switch to the creator's wallet in Kaspire and sign in again. Every action that changes something on the blockchain is approved in Kaspire; settings like names and the page's look save straight away. Every setting has a "?" tip. On an older site that still lets other wallets create memberships of their own, a wallet that isn't the creator sees **Launch a new membership** instead; sites with payouts turned on don't offer it.
 
 On a test network a **Testnet-10** badge sits beside the KasPass name; mainnet sites show no badge.
 
@@ -244,19 +246,19 @@ The plain words the dashboard uses: the keeper is the **fees wallet**, the recov
 
 ### First-time setup {#setup}
 
-The dashboard's **Get started** guide walks a new creator through setup, about 10 minutes. It opens by itself the first time you sign in to a new page. Later it's under **Get started** at the bottom of the side menu (on a phone, in the **More** sheet), with how many steps are done. It has two parts: a card with every step marked **Done**, **To do** or **Skipped**, and a slim bar at the top that stays with you on every tab and says what to do now. **Show me** opens the right tab and rings the box to fill in. Nothing is blocked: you can use the dashboard as normal, close the guide at any point (**Close**, or Escape inside it), and it picks up at the first step not done. The ticks come from your site itself, so a step you finish anywhere counts. The guide never presses anything or opens Kaspire for you, and it remembers only that it's open or put away, steps you skipped and whether you've shared your link, in this browser.
+The dashboard's **Get started** guide walks a new creator through setup, about 10 minutes. It opens by itself the first time you sign in to a new page. Later it's under **Get started** at the bottom of the side menu (on a phone, in the **More** sheet), with how many steps are done. It has two parts: a card with every step marked **Done**, **To do** or **Skipped**, and a slim bar at the top that stays with you on every tab and says what to do now. **Show me** opens the right tab and rings the box to fill in. Nothing is blocked: you can use the dashboard as normal, put the guide away with **Not now** or **Close** (or Escape inside it), and it picks up at the first step not done. The ticks come from your site itself, so a step you finish anywhere counts. The guide never presses anything or opens Kaspire for you, and it remembers only that it's open or put away, steps you skipped and whether you've shared your link, in this browser.
 
 **Before you start:** the Kaspire wallet KasPass set your page up for, with about 5 KAS in it (1 to turn on payouts, 1 for your plan, 2 for the fees wallet, a little for network fees; free test KAS on the test network), and a second wallet to use as the backup.
 
 The steps:
 
 1. **Turn on payouts:** choose a backup wallet, a second wallet of yours kept somewhere safe. This creates the owner record and the payout vault, and costs 1 KAS once plus a tiny network fee.
-2. **Create your first plan:** a name, a price, and how often members pay, plus the settings that are [locked in when you create it](#fixed-at-launch), all listed above the create button. Each plan locks 1 KAS in its contract.
-3. **Put it on sale:** the site restarts to load it; your page is away for about a minute and the dashboard reloads by itself. A plan that's created but not on sale yet waits for you: after a reload the dashboard shows one **Put it on sale** button instead of the create form, and your page shows "Coming soon" until then.
+2. **Create your first plan:** type a name and a price, and choose how often members pay. The price box starts empty, and the button answers "Type the price members pay each period first" until there's a price in it. The settings that are [locked in when you create it](#fixed-at-launch) are listed above the button. Press **Create my first plan**: the first press sends nothing, and the button changes to **Press again: these can't be changed later**. Press it again within 15 seconds and Kaspire opens (after 15 seconds the button goes back, and nothing was sent). Each plan keeps 1 KAS in its contract. Once the plan is created the form is put away, so it can't be sent twice.
+3. **Put it on sale:** press **Put it on sale**, then **Press again to save**. The site restarts to load the plan; your page is away for about a minute and the dashboard reloads by itself. A plan that's created but not on sale yet waits for you: after a reload the dashboard shows one **Put it on sale** button instead of the create form, and your page shows "Coming soon" until then.
 4. **Say who you are:** your name and a one-line tagline (Your page).
 5. **Say what members get:** what the plan includes, one per line (Plans).
-6. **Connect your group** (optional): Telegram or Discord (Groups). **I don't have one** skips it.
-7. **Top up your fees wallet** (optional, recommended): send it 2 KAS, about 60 auto-renewals (Promotions; see [Fees wallet](#fees-wallet)).
+6. **Connect your group** (optional): Telegram or Discord (Groups). **I don't have one** or **Skip this step** skips it. On a site where no Telegram or Discord bot is switched on, this step shows as Skipped by itself.
+7. **Top up your fees wallet** (recommended): send it 2 KAS, about 60 auto-renewals (Promotions; see [Fees wallet](#fees-wallet)). The step ticks by itself, usually within 15 seconds of the KAS arriving, once the wallet holds 1 KAS. A site without a fees wallet doesn't list this step, and its guide has seven steps.
 8. **See your page and share it:** open your page, then copy its link from the Overview.
 
 **Keep the backup wallet safe.** Whoever holds it can take over ownership of your plans and your vault, a handover can't be undone, and the backup wallet itself can't be changed from the dashboard.
@@ -307,7 +309,7 @@ The steps:
 - **Advanced: the most KAS a member can be charged:** the ceiling, changed with **Change ceiling** (one approval in Kaspire, never below today's price, new members only).
 - **Run a sale:** a percent off (1% to 90%), with an optional name and end date, for new purchases only. Nothing to approve. The page shows the regular price crossed out. A sale is for the plan picked at the top; tick **Run it on all … plans** to start the same sale on every plan at once.
 - **Holder discount:** a lasting percent off this paid plan for members who qualify in your [holder club](#holder-club), on joining and at every renewal (0 = off). It needs a holder club first. The most it can be is the plan's largest allowed discount, set when the plan was created (usually 99.99%: never 100%, because Kaspa needs every payment to be at least a little KAS). It isn't the free month: that's a [holder promotion](#promotions).
-- Warnings appear before you sign a price that doesn't make sense for buyers (for example a commitment that costs more than lifetime).
+- Two warnings help with prices. If a price you save works out to more KAS than the plan's ceiling at today's rate, the dashboard says so: buyers would pay the ceiling until you raise it. And the Plans tab warns when a plan placed after another costs less than it.
 
 ### Promotions {#tab-promotions}
 
@@ -331,14 +333,14 @@ Telegram group, Discord server and holder club: see [Telegram, Discord and the h
 - **Sale alerts on Telegram:** a message from the site's bot when someone joins, and optionally on renewals and upgrades. **Connect my Telegram** links your chat.
 - **Display:** whether the Overview shows exact KAS amounts, with decimals, and [stream mode](#stream-mode).
 - **Dashboard theme** and **Effects:** colours for the dashboard itself (only you see them), day and night, and optional glow and background pattern.
-- **Technical details** and **Launch a new membership.**
+- **Technical details:** the plan's id and its contract settings, for support.
 
 ### Stream mode {#stream-mode}
 
 For sharing your screen on a live stream or a call, or recording a video.
 
 - **Turn it on:** the **Stream mode** switch at the bottom of the side menu (also in Settings › Display). A badge at the bottom right says it's on. Other open tabs of the same site turn on too.
-- **What it hides:** wallet addresses, .kas and .k names, KAS and money amounts, dates, times and time left, transaction ids, the big numbers and counts on the Overview and in Promotions, members' notes, Telegram and Discord names, holder club figures, QR codes and payment links. Each becomes a grey bar of the same width, so its length gives nothing away. Boxes with something in them are covered, and so are tooltips and link addresses that hold private details. The [Get started](#setup) guide's own words stay readable (it never shows addresses or amounts you typed), and in the **Locked in when you create it** list the amounts are hidden while periods and yes or no answers stay readable.
+- **What it hides:** wallet addresses, .kas and .k names, KAS and money amounts, dates, times and time left, transaction ids, the big numbers and counts on the Overview and in Promotions, members' notes, Telegram and Discord names, holder club figures, QR codes and payment links. Each becomes a grey bar of the same width, so its length gives nothing away. Boxes with something in them are covered, and so are tooltips and link addresses that hold private details. The exception is what ends up on your public page anyway: in the create form the plan's name, price, billing period, free trial length, how early members can renew and the commitment's periods stay readable, and so does the Name box in Plans, so you can see what you type on air. Other amounts you type (the deposit, what you receive on a resale, a limit on how many can join, lifetime and commitment prices, the ceiling) are covered until you click into them. The [Get started](#setup) guide's own words stay readable (it never shows addresses or amounts you typed), and in the **Locked in when you create it** list the amounts are hidden while periods and yes or no answers stay readable.
 - **Where:** the dashboard, and your membership page and holder club page in the same browser. It's set per site address (pass.example.com and www.pass.example.com are separate). A link ending in `?stream=1` turns it on; no link can turn it off.
 - **Showing one thing:** click its grey bar, or **Reveal** beside an address. It hides again by itself after 10 seconds. A box you click into shows while you type.
 - **Turning it off** takes two presses, a moment apart (the badge's **Turn off**, then **Press again to show everything**), so a slip or a double-click can't show everything.
@@ -367,11 +369,11 @@ For sharing your screen on a live stream or a call, or recording a video.
 
 A free period for holders of an NFT or token, for example "Migrated NACHO to KCC-20? Claim a free month on us."
 
-- **Set it up** (Promotions › Holder promotion): pick the plan, write the line shown on its card, choose who qualifies, and set the start, the end (up to a year) and the most free passes to give.
+- **Set it up** (Promotions › Holder promotion): pick the plan, write the line shown on its card, choose who qualifies, and set the start, the end (up to a year) and the most free passes to give (always required, 50,000 at most).
 - **Who qualifies:** at least N NFTs of a KRC-721 collection, N tokens of a KRC-20 token, N tokens of a KCC-20 token (by its covenant id, so a look-alike never counts), tokens migrated to KCC-20 through the KAT Bridge (optionally since a date), or tokens burned. Combine rules with "all of these" or "any one of these".
 - **On the page:** the plan's card shows the offer. Signed in, a member who qualifies sees **Claim my free month**; others see what their wallet holds. The offer box glows while that wallet can claim, and the plan's pay box shows the free month as a minus line, so the total is nothing (or only what they choose to prepay).
 - **The claim:** the fees wallet buys the member a normal pass on that plan. You approve nothing. The pass doesn't auto-renew; members renew at the regular price if they want to stay.
-- **Limits:** one claim per member (their wallet plus linked wallets) per promotion; not for anyone who already has that plan or a higher one; each NFT claims once; listed NFTs don't count. For token rules a claim limit is required, because tokens can be moved to new wallets. Migration history can't be moved, so the KAT Bridge rule is much harder to farm.
+- **Limits:** one claim per member (their wallet plus linked wallets) per promotion; not for anyone who already has that plan or a higher one; each NFT claims once; listed NFTs don't count. Every promotion has a most-claims limit, because your fees wallet pays for each claim and who qualifies is read from outside services. Token rules need it most: tokens can be moved to a new wallet to claim again. Migration history can't be moved, so the KAT Bridge rule is much harder to farm.
 - **Picture or emoji:** upload a picture (for example the token's logo) or pick an emoji to show beside the offer.
 - **Claims so far:** listed under the promotion with when, the wallet, what counted (for example "1 KAT Bridge migration") and the transaction.
 - **One holder promotion at a time.** "Start a new campaign" starts the next one fresh. "End it now" stops it; claims already made stay.

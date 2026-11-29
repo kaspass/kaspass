@@ -12,7 +12,7 @@
 
 Today, creators sell memberships through platforms that take a cut, hold the money, own the customer list, and can change the rules or shut you out at any time.
 
-KasPass puts the membership itself on Kaspa. A creator launches a membership, fans buy a pass that lives in their own wallet, and the rules are enforced by the Kaspa base layer, not by a company or server:
+KasPass puts the membership itself on Kaspa. A creator launches a membership, fans buy a pass, a coin they own on Kaspa's L1, and the rules are enforced by the Kaspa base layer, not by a company or server:
 
 - **Paid straight to the creator.** Every purchase, renewal, and upgrade pays the creator's own payout vault directly.
 - **Monthly or lifetime.** A membership can sell recurring passes, lifetime passes, or both.

@@ -163,6 +163,27 @@ const text = (u, h = {}) => new Promise((resolve, reject) => {
     check('guide on a phone: no sideways scrolling (97)', await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await nc.close();
   }
+  // /help's QR section: hidden in the HTML the server sends (readers without scripts never see it),
+  // shown where the site takes QR payments (this test network), and kept hidden where it doesn't
+  // (103, GA102 G6).
+  {
+    check('help: the QR section starts hidden in the HTML (103, G6)', (await text('/help')).body.includes('<section id="qr" hidden>'));
+    const hc = await b.newContext({ viewport: { width: 1280, height: 800 } });
+    const q = await hc.newPage();
+    await q.goto(S + '/help'); await q.waitForTimeout(1500);
+    check('help: the QR section shows where QR payments are on (103, G6)', await q.isVisible('#qr'));
+    await hc.close();
+    const oc = await b.newContext({ viewport: { width: 1280, height: 800 } });
+    await oc.route(/\/v1\/offer(\?|$)/, async (route) => {
+      const r = await route.fetch();
+      const j = await r.json();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...j, payin: false }) });
+    });
+    const q2 = await oc.newPage();
+    await q2.goto(S + '/help'); await q2.waitForTimeout(1500);
+    check('help: the QR section stays hidden where QR payments are off (103, G6)', !(await q2.isVisible('#qr')));
+    await oc.close();
+  }
   // Plan cards: "What's included" open, the trial explained once, buttons lined up.
   const p = await contexts.desk.newPage();
   await p.goto(S + '/demo/podcast'); await p.waitForTimeout(4000);

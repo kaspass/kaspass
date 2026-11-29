@@ -41,8 +41,10 @@ pub(crate) async fn guide_markdown() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], GUIDE_MD)
 }
 
+/// The text of `/llms.txt`.
+const TXT: &str = "# KasPass\n\n> Memberships on the Kaspa blockchain. This site runs KasPass: each member's pass is a coin they own on Kaspa's L1, payments go straight to the creator's payout vault, and the contracts enforce the core rules (the site's server signs each day's price within them).\n\n## Docs\n\n- [The KasPass guide](/guide.md): everything in one plain-text page: the creator dashboard tab by tab, joining and managing a membership, how the contracts work, what is fixed and what can change, money and refunds, promotions, Telegram, Discord, linking from other sites, and common messages. Each section has a stable anchor, for example /guide#refunds.\n- [The same guide as a web page](/guide)\n- [Quick help for members](/help): a short page for people joining. Its section on paying by QR code applies on test networks only.\n";
+
 pub(crate) async fn llms_txt() -> impl IntoResponse {
-    const TXT: &str = "# KasPass\n\n> Memberships on the Kaspa blockchain. This site runs KasPass: members hold their membership in their own wallet, payments go straight to the creator, and the contracts enforce the rules.\n\n## Docs\n\n- [The KasPass guide](/guide.md): everything in one plain-text page: the creator dashboard tab by tab, joining and managing a membership, how the contracts work, what is fixed and what can change, money and refunds, promotions, Telegram, Discord, linking from other sites, and common messages. Each section has a stable anchor, for example /guide#refunds.\n- [The same guide as a web page](/guide)\n- [Quick help for members](/help)\n";
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], TXT)
 }
 
@@ -111,5 +113,80 @@ mod tests {
             if !guide.contains(&key) { missing.push(text); }
         }
         assert!(missing.is_empty(), "the guide doesn't mention these dashboard panels: {missing:?}");
+    }
+
+    /// One section of the guide, from its heading to the next heading.
+    fn section(id: &str) -> &'static str {
+        let rest = GUIDE_MD.split(&format!("{{#{id}}}")).nth(1).unwrap_or_else(|| panic!("no section #{id}"));
+        let end = [rest.find("\n## "), rest.find("\n### ")].into_iter().flatten().min().unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// The wallet wording from KasTax reply 81 (a pass is a coin the member owns, not something
+    /// "in" the wallet) and sentences the guide check found wrong stay gone (103, GA102 G2, G4, G5,
+    /// G7, G8, G9, G27).
+    #[test]
+    fn guide_llms_and_help_use_current_wording() {
+        let help = include_str!("../../web/help.html");
+        for (name, text) in [("the guide", GUIDE_MD), ("/llms.txt", TXT), ("/help", help)] {
+            let lower = text.to_lowercase();
+            for old in ["in their own wallet", "lives there", "still in it"] {
+                assert!(!lower.contains(old), "{name} still says \"{old}\"");
+            }
+        }
+        for old in [
+            "written into the plan's contracts",
+            "**Prepay cap**",
+            "For token rules a claim limit is required",
+            "a commitment that costs more than lifetime",
+            "every one of these choices",
+            "update 85, November 17",
+        ] {
+            assert!(!GUIDE_MD.contains(old), "the guide still says \"{old}\"");
+        }
+        assert!(!section("tab-settings").contains("Launch a new membership"), "Settings has no Launch a new membership (G9)");
+        assert!(TXT.contains("a coin they own on Kaspa's L1") && TXT.contains("test networks only"));
+    }
+
+    /// The help page's QR section is in the HTML hidden, so readers without scripts (AI tools,
+    /// which /llms.txt sends to /help) don't see a payment that's off on mainnet; help.js shows it
+    /// only where the site takes QR payments (103, GA102 G6).
+    #[test]
+    fn help_qr_section_starts_hidden() {
+        let help = include_str!("../../web/help.html");
+        assert!(help.contains(r#"<section id="qr" hidden>"#), "the QR section must start hidden");
+        assert!(help.contains("test networks only") && !help.contains("within the hour"));
+        let js = include_str!("../../web/help.js");
+        assert!(js.contains("o.payin === true") && !js.contains(r#"getElementById("qr").hidden = true"#));
+    }
+
+    /// "Fixed forever" names the same ten lines as the dashboard's Locked-in box (`renderLock`),
+    /// so the two can't drift apart again (103, GA102 G2).
+    #[test]
+    fn guide_fixed_list_matches_locked_in_box() {
+        let dash = include_str!("../../web/dashboard.js");
+        let body = dash.split("function renderLock").nth(1).expect("renderLock");
+        let rows = body.split("const rows = [").nth(1).and_then(|x| x.split("];").next()).expect("the box's rows");
+        let labels: Vec<&str> = rows.lines().filter_map(|l| l.trim().strip_prefix("[\"")).filter_map(|l| l.split('"').next()).collect();
+        assert_eq!(labels.len(), 10, "the Locked-in box's rows: {labels:?}");
+        let sec = section("fixed-at-launch");
+        let missing: Vec<_> = labels.iter().filter(|l| !sec.contains(&format!("**{l}"))).collect();
+        assert!(missing.is_empty(), "#fixed-at-launch doesn't name these Locked-in lines: {missing:?}");
+    }
+
+    /// First-time setup quotes the buttons and messages a creator sees since 102, and each still
+    /// exists in the dashboard (103, GA102 G1). Stream mode says which boxes stay readable (G3).
+    #[test]
+    fn guide_setup_and_stream_mode_match_the_dashboard() {
+        let dash = [include_str!("../../web/dashboard.js"), include_str!("../../web/dashboard.html"), include_str!("../../web/walk.js")].concat();
+        let setup = section("setup");
+        for words in ["Create my first plan", "Press again: these can't be changed later", "Press again to save", "Type the price members pay each period first", "Skip this step", "Not now"] {
+            assert!(setup.contains(words), "#setup doesn't say \"{words}\"");
+            assert!(dash.contains(words), "the dashboard no longer says \"{words}\": update the guide");
+        }
+        assert!(setup.contains("within 15 seconds") && setup.contains("Skipped by itself") && setup.contains("ticks by itself") && setup.contains("seven steps"));
+        let stream = section("stream-mode");
+        assert!(stream.contains("stay readable") && stream.contains("Name box in Plans"), "#stream-mode doesn't say which boxes stay readable");
+        assert!(include_str!("../../web/stream.js").contains("data-public"));
     }
 }
