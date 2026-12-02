@@ -189,4 +189,17 @@ mod tests {
         assert!(stream.contains("stay readable") && stream.contains("Name box in Plans"), "#stream-mode doesn't say which boxes stay readable");
         assert!(include_str!("../../web/stream.js").contains("data-public"));
     }
+
+    /// Update 104, the shared price card: partner sites can read `card_spec`, the automatic badges'
+    /// tones and the offer's time zone, and the guide says the mark is Kaspa's official one.
+    #[test]
+    fn guide_describes_the_shared_card() {
+        let partner = section("partner-sites");
+        for want in ["`card_spec`", "`css_sha256`", "`warm` for the early price", "`accent` for the saving", "`GET /v1/promo` (the running promotion; since update 104 with `tz_min` and `zone`", "\"Dec 31, 2026\""] {
+            assert!(partner.contains(want), "#partner-sites doesn't say {want}");
+        }
+        assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
+        assert!(section("currency-display").contains("official Kaspa mark"));
+        assert!(GUIDE_MD.contains("Updated for update 104."));
+    }
 }

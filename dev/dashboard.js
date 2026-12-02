@@ -187,9 +187,28 @@ const leaks = require('./leaks.js');
       await p.evaluate(() => { const a = Number(document.getElementById('vpAmount').value) || 10; document.getElementById('vpFound').value = String(Math.max(0.5, a / 2)); document.getElementById('vpFoundUntil').value = '2099-12-31'; });
       await p.click('#vpGo'); await p.waitForTimeout(800);
       check('early price: the dashboard sends the creator\'s time zone with the end date (99)', !!sent && typeof sent.founding_tz_min === 'number' && sent.founding_tz_min === await p.evaluate((u) => -new Date(u - 1).getTimezoneOffset(), sent.founding_until_ms), sent);
+      check('early price: the zone\'s name goes with it, from the creator\'s browser (104)', !!sent && sent.founding_zone === await p.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone), sent);
     } else console.log('SKIP early price form: not shown');
     await p.unroute(/\/v1\/creator\/level-price/);
   } else console.log('SKIP early price date: no plan with one in this simulator');
+  // Update 104: card_spec in /v1/page while the site uses the "kaspa-vision" card style, generated
+  // from the cards.css it serves (css_sha256 is that file's hash); gone again with another style.
+  {
+    const spec = await p.evaluate(async () => {
+      const pg = await (await fetch('/v1/page')).json();
+      const save = (style) => fetch('/v1/creator/page', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, tagline: pg.tagline, intro_html: pg.intro_html, links: pg.links, view: pg.view, show_count: pg.show_count, price_display: pg.price_display, hide_club: pg.hide_club, highlight: pg.highlight, card_style: style }) }).then((r) => r.status);
+      const hex = async (u) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await (await fetch(u)).arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('');
+      const st = await save('kaspa-vision');
+      const on = await (await fetch('/v1/page')).json();
+      const css = await hex('/assets/cards.css'), dark = await hex('/assets/kaspa-mark-on-dark.svg'), light = await hex('/assets/kaspa-mark-on-light.svg');
+      const st2 = await save(pg.card_style);
+      const off = await (await fetch('/v1/page')).json();
+      return { st, st2, before: pg.card_style, spec: on.card_spec || null, css, dark, light, offHas: 'card_spec' in off, offStyle: off.card_style };
+    });
+    const c = spec.spec;
+    check('card_spec: present with the "kaspa-vision" style, version 1, its css_sha256 the served cards.css, the marks\' hashes (104)', spec.st === 200 && !!c && c.version === 1 && c.style === 'kaspa-vision' && c.css_sha256 === spec.css && c.mark.sha256 === spec.dark && c.mark.sha256_day === spec.light && c.sizes.amount === 36 && c.colors.night.accent === '#49EACB' && c.button.words === 'Choose this plan' && c.dates.format === 'MMM d, yyyy' && c.order[1] === 'name', { st: spec.st, c: c && { v: c.version, css: c.css_sha256, want: spec.css } });
+    check('card_spec: gone again with another style (104)', spec.st2 === 200 && spec.offStyle === spec.before && !spec.offHas, spec);
+  }
   // Update 99 (D78): "All plans" on Members, the first choice there; not on the other tabs.
   await p.evaluate(() => showTab('overview')); await p.evaluate(() => showTab('members')); await p.waitForTimeout(1200);
   if (many > 1) {

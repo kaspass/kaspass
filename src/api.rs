@@ -24,6 +24,7 @@ mod alerts;
 mod examples;
 mod guide;
 mod badges;
+mod cardspec;
 
 use anyhow::Result;
 use std::sync::Mutex;
@@ -737,6 +738,9 @@ struct LevelPriceRequest {
     /// Update 99: the creator's time zone for the early price's end date (minutes east of UTC).
     #[serde(default)]
     founding_tz_min: Option<i32>,
+    /// Update 104: that time zone's name ("America/Vancouver"), from the creator's browser.
+    #[serde(default)]
+    founding_zone: Option<String>,
     /// Lifetime and commitment-term prices (only where the plan was launched with them).
     #[serde(default)]
     lifetime_amount: Option<f64>,
@@ -797,7 +801,7 @@ async fn creator_level_price(State(s): State<AppState>, Query(lq): Query<LevelQ>
             if a >= req.amount {
                 return Err(bad("the founding price must be lower than the regular price"));
             }
-            Some(crate::prices::Founding { amount: a, until_ms: u, tz_min: req.founding_tz_min })
+            Some(crate::prices::Founding { amount: a, until_ms: u, tz_min: req.founding_tz_min, zone: crate::prices::clean_zone(req.founding_zone.as_deref()) })
         }
         _ => None,
     };
@@ -1332,7 +1336,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("fonts/inter-latin-700-normal.woff2", "font/woff2", include_bytes!("../web/fonts/inter-latin-700-normal.woff2")),
     ("fonts/montserrat-latin-600-normal.woff2", "font/woff2", include_bytes!("../web/fonts/montserrat-latin-600-normal.woff2")),
     ("fonts/montserrat-latin-800-normal.woff2", "font/woff2", include_bytes!("../web/fonts/montserrat-latin-800-normal.woff2")),
-    // The "Kaspa Vision" card style's headings and prices: Space Grotesk (SIL Open Font License).
+    // Space Grotesk (SIL Open Font License): a creator font choice, and the "Kaspa Vision" style's before update 104.
     ("fonts/space-grotesk-latin-500-normal.woff2", "font/woff2", include_bytes!("../web/fonts/space-grotesk-latin-500-normal.woff2")),
     ("fonts/space-grotesk-latin-700-normal.woff2", "font/woff2", include_bytes!("../web/fonts/space-grotesk-latin-700-normal.woff2")),
     // kaspass.app's own typefaces (SIL Open Font License): Bricolage Grotesque and Instrument Sans.
@@ -1340,6 +1344,15 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("fonts/bricolage-grotesque-latin-800-normal.woff2", "font/woff2", include_bytes!("../web/fonts/bricolage-grotesque-latin-800-normal.woff2")),
     ("fonts/instrument-sans-latin-400-normal.woff2", "font/woff2", include_bytes!("../web/fonts/instrument-sans-latin-400-normal.woff2")),
     ("fonts/instrument-sans-latin-600-normal.woff2", "font/woff2", include_bytes!("../web/fonts/instrument-sans-latin-600-normal.woff2")),
+    // The "Kaspa Vision" card style's whole pay page (update 104, the shared price card): Bricolage
+    // Grotesque 700 and IBM Plex Sans 400 and 600 (SIL Open Font License, @fontsource 5.3.0).
+    ("fonts/bricolage-grotesque-latin-700-normal.woff2", "font/woff2", include_bytes!("../web/fonts/bricolage-grotesque-latin-700-normal.woff2")),
+    ("fonts/ibm-plex-sans-latin-400-normal.woff2", "font/woff2", include_bytes!("../web/fonts/ibm-plex-sans-latin-400-normal.woff2")),
+    ("fonts/ibm-plex-sans-latin-600-normal.woff2", "font/woff2", include_bytes!("../web/fonts/ibm-plex-sans-latin-600-normal.woff2")),
+    // The official Kaspa mark beside a KAS amount (update 104), from Kaspa's media kit: teal disc,
+    // dark K on dark cards, white K on light ones. Never recoloured.
+    ("kaspa-mark-on-dark.svg", "image/svg+xml", include_bytes!("../web/kaspa-mark-on-dark.svg")),
+    ("kaspa-mark-on-light.svg", "image/svg+xml", include_bytes!("../web/kaspa-mark-on-light.svg")),
     // The picture shown when kaspass.app is shared in a chat or a post, the icons, and a real
     // screenshot of a membership page on a phone.
     ("og.png", "image/png", include_bytes!("../web/og.png")),
@@ -1921,6 +1934,7 @@ async fn levels_info(State(s): State<AppState>) -> Json<serde_json::Value> {
             amount: price.and_then(|p| p["amount"].as_f64()),
             early_until_ms: offer.as_ref().and_then(|o| o.get("founding")).and_then(|f| f["until_ms"].as_u64()),
             early_tz_min: offer.as_ref().and_then(|o| o.get("founding")).and_then(|f| f["tz_min"].as_i64()).map(|m| m as i32),
+            early_zone: offer.as_ref().and_then(|o| o.get("founding")).and_then(|f| f["zone"].as_str()).map(String::from),
         });
         let (level_id, short) = plan_ids(&l.card.covenant_id);
         out.push(serde_json::json!({
@@ -2321,13 +2335,19 @@ async fn page_info(State(s): State<AppState>) -> Json<serde_json::Value> {
         }
         members = serde_json::json!(owners.len());
     }
-    Json(serde_json::json!({
+    let mut out = serde_json::json!({
         "tagline": p.tagline, "intro_html": p.intro_html, "links": p.links,
         "view": if p.view == "compare" { "compare" } else { "cards" },
         "show_count": p.show_count, "price_display": if p.price_display == "viewer" { "viewer" } else { "plan" }, "hide_club": p.hide_club, "members": members, "about": levels, "about_raw": raw,
         "card_style": card_style_of(&p.card_style), "card_styles": CARD_STYLES,
         "highlight": if s.levels.iter().any(|l| l.card.covenant_id == p.highlight) { p.highlight.as_str() } else { "" },
-    }))
+    });
+    // Update 104: how the "kaspa-vision" card style looks, for Kaspa Vision's homepage to follow
+    // (src/api/cardspec.rs). Only with that style; absent (not null) with the others.
+    if let Some(spec) = cardspec::card_spec(card_style_of(&p.card_style), &level_word(&s.home).one, &s.home) {
+        out["card_spec"] = spec;
+    }
+    Json(out)
 }
 
 #[derive(Deserialize)]
@@ -2930,7 +2950,8 @@ fn v5_price_json(s: &AppState, ceiling_sompi: u64) -> Option<(serde_json::Value,
         Some(f) if wall_ms() < f.until_ms => {
             // `tz_min`: the site's time zone (minutes east of UTC), so pages write the last day
             // the way the creator picked it (update 99).
-            let mut j = serde_json::json!({ "amount": f.amount, "until_ms": f.until_ms, "tz_min": f.zone_min() });
+            // `zone` (update 104): the zone's name when the creator's browser gave it, else null.
+            let mut j = serde_json::json!({ "amount": f.amount, "until_ms": f.until_ms, "tz_min": f.zone_min(), "zone": f.zone });
             if let Some(k) = kas(f.amount) {
                 j["kas_today"] = serde_json::json!(k);
             }

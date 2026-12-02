@@ -426,6 +426,9 @@ async function pickLevel(id, { scroll } = {}) {
 // "No KasPass fee" sites (serve --no-fee) say so on the launch form.
 // v5 sites (with an owner record): plans priced in a currency, paid into a vault.
 let SITE_V5 = false;
+// The creator's time zone's name (update 104), saved with every date's offset ("America/Vancouver").
+// Pages write the date from the offset; the name lets a later change of the zone's rules be spotted.
+const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
 let LAUNCH_DONE = false; // a plan was created in this visit: its form stays put away (102)
 function v5Launch() {
   const until = $("lFoundUntil").value;
@@ -436,7 +439,7 @@ function v5Launch() {
   const life = Number($("lV5Life").value) || 0, term = Number($("lV5Term").value) || 0;
   return {
     v4: true, currency: $("lCur").value, amount: Number($("lAmount").value), ceiling_times: ceil,
-    ...(found > 0 && end ? { founding_amount: found, founding_until_ms: end, founding_tz_min: -new Date(end - 1).getTimezoneOffset() } : {}),
+    ...(found > 0 && end ? { founding_amount: found, founding_until_ms: end, founding_tz_min: -new Date(end - 1).getTimezoneOffset(), founding_zone: browserZone() } : {}),
     ...(life > 0 ? { lifetime_amount: life } : {}),
     ...(term > 0 ? { term_amount: term, term_periods: Number($("lV5TermN").value) || 0 } : { term_kas: 0 }),
     lifetime_kas: 0, max_discount_pct: 0,
@@ -512,7 +515,7 @@ $("vpGo").onclick = async () => {
   const end = until ? new Date(Number(until.slice(0, 4)), Number(until.slice(5, 7)) - 1, Number(until.slice(8, 10)) + 1).getTime() : null;
   const found = Number($("vpFound").value) || 0;
   const r = await fetch(L("/v1/creator/level-price"), { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ session, currency: $("vpCur").value, amount: Number($("vpAmount").value), ...(found > 0 && end ? { founding_amount: found, founding_until_ms: end, founding_tz_min: -new Date(end - 1).getTimezoneOffset() } : {}),
+    body: JSON.stringify({ session, currency: $("vpCur").value, amount: Number($("vpAmount").value), ...(found > 0 && end ? { founding_amount: found, founding_until_ms: end, founding_tz_min: -new Date(end - 1).getTimezoneOffset(), founding_zone: browserZone() } : {}),
       ...(!$("vpLifeBox").classList.contains("hidden") && Number($("vpLife").value) > 0 ? { lifetime_amount: Number($("vpLife").value) } : {}),
       ...(!$("vpTermBox").classList.contains("hidden") && Number($("vpTerm").value) > 0 ? { term_amount: Number($("vpTerm").value) } : {}) }) });
   if (!r.ok) { plainSay("vpErr", await r.text()); return; }
@@ -2556,7 +2559,7 @@ $("prGo").onclick = async () => {
   const start_ms = new Date($("prStart").value).getTime(), end_ms = new Date($("prEnd").value).getTime();
   if (!(start_ms > 0 && end_ms > 0)) { say("prErr", "Pick a start and an end."); return; }
   try {
-    const r = await fetch("/v1/creator/promo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, label: $("prLabel").value, level: $("prLevel").value, needs: { match: $("prMatch").value, list }, start_ms, end_ms, max_claims: Number($("prMax").value) || 0, new_campaign: $("prNew").checked, emoji: $("prEmoji").value.trim() }) });
+    const r = await fetch("/v1/creator/promo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, label: $("prLabel").value, level: $("prLevel").value, needs: { match: $("prMatch").value, list }, start_ms, end_ms, max_claims: Number($("prMax").value) || 0, new_campaign: $("prNew").checked, emoji: $("prEmoji").value.trim(), tz_min: -new Date(end_ms).getTimezoneOffset(), zone: browserZone() }) });
     if (!r.ok) throw new Error(await r.text());
     $("prNew").checked = false;
     say("prStatus", "Saved. Your page shows it now.");

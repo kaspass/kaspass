@@ -50,6 +50,31 @@ pub struct Promo {
     /// (brand.rs, "promo") takes its place when there is one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub emoji: String,
+    /// Update 104: the creator's time zone when the end was saved, minutes east of UTC, and its name
+    /// ("America/Vancouver"), both from their browser. The card writes "Ends Jan 31, 2027" in this
+    /// zone for every visitor. Missing on promotions saved before 104 (see `zone_for`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz_min: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+}
+
+/// The time zone a promotion's end date is written in, as `(tz_min, zone)`: the promotion's own, as
+/// saved from update 104 on. For one saved before (pass.kaspa.vision's NACHO month), the site's
+/// early price zone, the newest one any plan saved with its offset (the same creator, the same
+/// browser); failing that, the end time itself, rounded to the quarter hour: the dashboard's date box
+/// ends a day at 11:59 PM local, so 06:59 UTC reads as UTC-7.
+pub(crate) fn zone_for(home: &std::path::Path, p: &Promo) -> (i32, Option<String>) {
+    if let Some(m) = p.tz_min.filter(|m| (-720..=840).contains(m)) {
+        return (m, p.zone.clone());
+    }
+    let early = crate::prices::level_prices(home).into_values().filter_map(|lp| lp.founding).filter(|f| f.tz_min.is_some_and(|m| (-720..=840).contains(&m))).max_by_key(|f| f.until_ms);
+    if let Some(f) = early {
+        return (f.tz_min.unwrap_or_default(), f.zone);
+    }
+    // 23:59 local: one minute short of the next midnight.
+    let g = crate::prices::guess_zone_min(p.end_ms + 60_000);
+    ((g as f64 / 15.0).round() as i32 * 15, None)
 }
 
 /// A short emoji (or emoji sequence): no letters, digits, spaces or control characters, at most
@@ -333,6 +358,7 @@ async fn has_access(s: &AppState, level: &str, wallets: &[String]) -> Option<boo
 fn public_view(s: &AppState, p: &Promo, claims: usize, now: i64, paused: bool) -> serde_json::Value {
     let rank = s.levels.iter().position(|l| l.card.covenant_id == p.level);
     let closed = closed_reason(p, claims, now);
+    let (tz_min, zone) = zone_for(&s.home, p);
     serde_json::json!({
         "active": closed.is_none() && rank.is_some() && !paused,
         "closed": closed,
@@ -344,6 +370,10 @@ fn public_view(s: &AppState, p: &Promo, claims: usize, now: i64, paused: bool) -
         "needs": p.needs,
         "start_ms": p.start_ms,
         "end_ms": p.end_ms,
+        // Update 104: the end date's time zone (minutes east of UTC, and the zone's name or null);
+        // pages write the date from `tz_min`.
+        "tz_min": tz_min,
+        "zone": zone,
         "claims_left": (p.max_claims > 0).then(|| p.max_claims.saturating_sub(claims as u64)),
         "once_per_nft": p.needs.list.iter().any(|n| n.kind == "nft"),
         // The creator's picture for the promotion (for example the token's logo), if they added one.
@@ -982,6 +1012,11 @@ pub struct PromoRequest {
     new_campaign: bool,
     #[serde(default)]
     emoji: String,
+    /// Update 104: the creator's time zone for the end date (minutes east of UTC) and its name.
+    #[serde(default)]
+    tz_min: Option<i32>,
+    #[serde(default)]
+    zone: Option<String>,
 }
 
 /// `POST /v1/creator/promo`: sets the campaign (or edits the running one).
@@ -1025,7 +1060,9 @@ pub async fn creator_set(State(s): State<AppState>, Json(req): Json<PromoRequest
         Some(o) if !req.new_campaign && !o.ended => o.id.clone(),
         _ => format!("c{}", &auth::random_token()[..10]),
     };
-    let p = Promo { id, label, level: lv.card.covenant_id.clone(), needs, start_ms: req.start_ms, end_ms: req.end_ms, max_claims: req.max_claims, ended: false, emoji };
+    let tz_min = req.tz_min.filter(|m| (-720..=840).contains(m));
+    let zone = tz_min.and(crate::prices::clean_zone(req.zone.as_deref()));
+    let p = Promo { id, label, level: lv.card.covenant_id.clone(), needs, start_ms: req.start_ms, end_ms: req.end_ms, max_claims: req.max_claims, ended: false, emoji, tz_min, zone };
     save_promo(&s.home, &p).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     warm_history(&p);
     println!("dashboard: promotion \"{}\" set ({})", p.label, p.needs.describe());
@@ -1057,7 +1094,42 @@ mod tests {
 
     fn promo(mode: &str) -> Promo {
         let needs: Needs = serde_json::from_value(serde_json::json!({"match": mode, "list": [{"kind": "nft", "tick": "NACHO", "min": 2}, {"kind": "token", "tick": "NACHO", "min": 1000}]})).unwrap();
-        Promo { id: "c1".into(), label: "x".into(), level: "l".into(), needs: needs.checked().unwrap(), start_ms: 100, end_ms: 200, max_claims: 2, ended: false, emoji: String::new() }
+        Promo { id: "c1".into(), label: "x".into(), level: "l".into(), needs: needs.checked().unwrap(), start_ms: 100, end_ms: 200, max_claims: 2, ended: false, emoji: String::new(), tz_min: None, zone: None }
+    }
+
+    #[test]
+    fn the_end_date_has_a_zone() {
+        // Update 104. pass.kaspa.vision's NACHO month: end_ms 1801465140000 is Feb 1, 2027, 06:59 UTC,
+        // Jan 31, 11:59 PM in B.C. (UTC-7 all year since March 8, 2026).
+        let home = std::env::temp_dir().join(format!("kp-promo-zone-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let _ = std::fs::remove_file(home.join(crate::prices::PRICES_FILE));
+        let mut p = promo("all");
+        p.end_ms = 1_801_465_140_000;
+        // Saved before 104, no early price anywhere: the end time itself, rounded to a quarter hour.
+        assert_eq!(zone_for(&home, &p), (-420, None));
+        // Saved before 104, with an early price saved from the creator's browser: that zone.
+        let lp = crate::prices::LevelPrice { currency: "CAD".into(), amount: 200.0, founding: Some(crate::prices::Founding { amount: 150.0, until_ms: 1_798_786_800_000, tz_min: Some(-420), zone: Some("America/Vancouver".into()) }), lifetime: None, term: None, notice: None };
+        crate::prices::save_level_prices(&home, &std::collections::HashMap::from([("x".to_string(), lp)])).unwrap();
+        assert_eq!(zone_for(&home, &p), (-420, Some("America/Vancouver".into())));
+        // Saved from 104 on: its own zone wins.
+        p.tz_min = Some(60);
+        p.zone = Some("Europe/Berlin".into());
+        assert_eq!(zone_for(&home, &p), (60, Some("Europe/Berlin".into())));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn zone_names_are_cleaned() {
+        use crate::prices::clean_zone;
+        assert_eq!(clean_zone(Some("America/Vancouver")).as_deref(), Some("America/Vancouver"));
+        assert_eq!(clean_zone(Some("America/Argentina/Buenos_Aires")).as_deref(), Some("America/Argentina/Buenos_Aires"));
+        assert_eq!(clean_zone(Some("Etc/GMT+7")).as_deref(), Some("Etc/GMT+7"));
+        assert_eq!(clean_zone(Some("UTC")).as_deref(), Some("UTC"));
+        for bad in ["", "Vancouver", "<script>", "America/Van couver", "/etc/passwd", &"A/".repeat(40)] {
+            assert_eq!(clean_zone(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(clean_zone(None), None);
     }
 
     fn checked(nft_ok: bool, token_ok: bool) -> crate::holdings::Checked {

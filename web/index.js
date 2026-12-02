@@ -294,7 +294,16 @@ function setAddress(a) {
 }
 
 // One line under the wallet: the plan it holds and until when (the highest one, on several levels).
-const fmtDate = (ms) => new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
+// Dates on this page have one format for every visitor, "Dec 31, 2026" (update 104, agreed with
+// Kaspa Vision so both sites write them the same), never the device's ("31 Dec 2026"). A member's
+// own dates are in their own time zone; the early price and the offer's end are in the site's
+// (siteDate).
+const DATE_FMT = { month: "short", day: "numeric", year: "numeric" };
+const fmtDate = (ms) => new Date(ms).toLocaleDateString("en-US", DATE_FMT);
+// A moment's day in the site's time zone: `tzMin` is minutes east of UTC, as the server sends it
+// (`tz_min`, taken from the creator's browser when the date was saved). Drawn from the offset, not
+// the zone name, so a visitor's browser with old time zone data can't move the day.
+const siteDate = (ms, tzMin) => (typeof tzMin === "number" ? new Date(ms + tzMin * 60000).toLocaleDateString("en-US", { ...DATE_FMT, timeZone: "UTC" }) : fmtDate(ms));
 function renderWalletLine(passes) {
   if (!session) { show("yourPlan", false); return; }
   const act = (passes || []).filter((p) => p.active);
@@ -1800,7 +1809,7 @@ function v5PriceHtml(o, big) {
   const f = o.founding;
   const kasLine = p.currency === "KAS" ? ""
     : o.price_unavailable || p.kas_today == null
-    ? `<div class="kasline">Price unavailable right now; try again shortly</div>`
+    ? `<div class="kasline pu" role="status">Price unavailable right now; try again shortly</div>`
     : `<div class="kasline">${reg.plan ? escH(reg.plan) + " · " : ""}about ${kasRound(o.monthly_sompi)} today</div>`;
   const per = big === "card" ? ` <span class="per">a ${escH(unitOf(o.period_ms))}</span>` : "";
   if (f) {
@@ -2019,6 +2028,8 @@ function renderLevels() {
     d.append(b);
     box.append(d);
   }
+  if (document.documentElement.dataset.cards === "kaspa-vision") kvLayout(box);
+  markBg();
   renderTrialAbout(!compare && !FOLDLIST);
   // Beside a chosen plan, how the free trial works folds under the card's trial line.
   if (focus && !$("trialAbout").classList.contains("hidden")) {
@@ -2211,7 +2222,7 @@ function v5Card(d, l) {
     return;
   }
   if (q.price_unavailable) {
-    lp.insertAdjacentHTML("afterend", '<div class="until">Price unavailable right now; try again shortly</div>');
+    lp.insertAdjacentHTML("afterend", '<div class="until" role="status">Price unavailable right now; try again shortly</div>');
     btn(q.action === "renew" ? "Renew" : "Buy").disabled = true;
     return;
   }
@@ -2266,7 +2277,7 @@ function promoBlock(d, l) {
   box.className = "promo";
   // Token names never split across lines ("KCC-" then "20").
   const nb = (t) => escH(t).replace(/([A-Za-z]{2,})-(\d+)/g, "$1\u2011$2");
-  box.innerHTML = `<div class="pl">${PROMO.picture ? `<img class="ppic" alt="" src="${escH(PROMO.picture)}">` : `<span aria-hidden="true" class="pemoji">${escH(PROMO.emoji || "🎁")}</span>`} <span class="ptx"><span class="ptag">Running now</span><span class="plab">${nb(PROMO.label)}</span></span></div><div class="pr">${nb(forWallets(PROMO.requirement))}. <span class="pe">Ends ${escH(fmtDate(PROMO.end_ms))}${PROMO.claims_left != null ? ` · ${PROMO.claims_left} left` : ""}.</span></div><div id="promoStatus" class="small" role="status"></div><div id="promoErr" class="err small" role="alert"></div>`;
+  box.innerHTML = `<div class="pl">${PROMO.picture ? `<img class="ppic" alt="" src="${escH(PROMO.picture)}">` : `<span aria-hidden="true" class="pemoji">${escH(PROMO.emoji || "🎁")}</span>`} <span class="ptx"><span class="ptag">Running now</span><span class="plab">${nb(PROMO.label)}</span></span></div><div class="pr">${nb(forWallets(PROMO.requirement))}. <span class="pe">Ends ${escH(siteDate(PROMO.end_ms, PROMO.tz_min))}${PROMO.claims_left != null ? ` · ${PROMO.claims_left} left` : ""}.</span></div><div id="promoStatus" class="small" role="status"></div><div id="promoErr" class="err small" role="alert"></div>`;
   (d.querySelector(".also") || d.querySelector(".lp")).after(box);
   const me = PROMO_ME;
   const note = (t) => box.insertAdjacentHTML("beforeend", `<div class="pn">${escH(t)}</div>`);
@@ -2764,16 +2775,102 @@ function applyCardStyle() {
   }
 }
 
+// The shared price card (update 104, the "kaspa-vision" style, Kaspa Vision's design C): the badges
+// sit in one row (.cs-brow) and the amount with "a month" in another (.kv-amt), so that cards side
+// by side can line up: the name, the about line, the badge row and the amount start at the same
+// height in every card of a row (the tallest one's height is reserved; CSS subgrid can't reach
+// into the price block). In one column nothing is reserved.
+function kvCard(d) {
+  const lp = d.querySelector(".lp");
+  if (!lp || lp.querySelector(":scope > .cs-brow")) return;
+  const row = document.createElement("div");
+  row.className = "cs-brow";
+  lp.querySelectorAll(":scope > .cs-badges, :scope > .cs-early, :scope > .cs-save, :scope > .cs-badge").forEach((b) => row.append(b));
+  if (!lp.querySelector(":scope > .have")) {
+    // The leading run of inline content: the KAS amount with its mark, or the plan's own price, and "a month".
+    const run = [];
+    for (const n of [...lp.childNodes]) {
+      if (n.nodeType === 1 && n.tagName === "DIV") { if (run.length) break; continue; }
+      if (!run.length && n.nodeType === 3 && !n.textContent.trim()) continue;
+      run.push(n);
+    }
+    if (run.length) {
+      const amt = document.createElement("div");
+      amt.className = "kv-amt";
+      run[0].before(amt);
+      run.forEach((n) => amt.append(n));
+    }
+  }
+  lp.prepend(row);
+  // Every card gets an about line, empty if it has none, so the lines below it can line up.
+  if (!d.querySelector(":scope > .lsub")) d.querySelector(".ln")?.after(Object.assign(document.createElement("div"), { className: "lsub kv-ph" }));
+}
+let KV_OBS = null;
+function kvLayout(box) {
+  const cards = [...box.querySelectorAll(":scope > .lvl")];
+  cards.forEach(kvCard);
+  const parts = [":scope > .ln", ":scope > .lsub", ".lp > .cs-brow", ".lp > .kv-amt, .lp > .have"];
+  const run = () => {
+    for (const c of cards) for (const sel of parts) { const e = c.querySelector(sel); if (e) e.style.minHeight = ""; }
+    const rows = new Map();
+    for (const c of cards) {
+      if (!c.isConnected || !c.offsetParent) continue;
+      const t = Math.round(c.offsetTop);
+      if (!rows.has(t)) rows.set(t, []);
+      rows.get(t).push(c);
+    }
+    const side = [...rows.values()].some((r) => r.length > 1);
+    box.classList.toggle("kv-rows", side);
+    for (const c of cards) c.querySelectorAll(":scope > .kv-ph, .lp > .cs-brow").forEach((e) => { e.hidden = e.classList.contains("kv-ph"); });
+    if (!side) return;
+    for (const r of rows.values()) {
+      if (r.length < 2) continue;
+      for (const sel of parts) {
+        const els = r.map((c) => c.querySelector(sel));
+        // An empty about line stays out unless another card in the row has one.
+        if (els.some((e) => e && !e.classList.contains("kv-ph"))) els.forEach((e) => { if (e) e.hidden = false; });
+        // A row where no card has a badge drops the badge row.
+        if (sel.includes("cs-brow") && els.every((e) => !e || !e.children.length)) els.forEach((e) => { if (e) e.hidden = true; });
+        const h = Math.max(0, ...els.map((e) => (e && !e.hidden ? e.getBoundingClientRect().height : 0)));
+        if (h > 0) els.forEach((e) => { if (e && !e.hidden) e.style.minHeight = `${h}px`; });
+      }
+    }
+  };
+  run();
+  if (KV_OBS) KV_OBS.disconnect();
+  if (window.ResizeObserver) { let w = box.clientWidth; KV_OBS = new ResizeObserver(() => { if (box.clientWidth !== w) { w = box.clientWidth; run(); } }); KV_OBS.observe(box); }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);
+}
+
+// Which Kaspa mark file the cards get (update 104): the official mark comes in two forms, a dark K
+// for dark cards and a white K for light ones, and is never recoloured. The "kaspass" and "open"
+// styles use the creator's own colours, so the card's background decides; "kaspa-vision" follows its
+// day and night look in cards.css.
+function markBg() {
+  const r = document.documentElement;
+  let el = document.querySelector("#levelCards .lvl") || document.querySelector(".panel") || document.body;
+  let rgb = null;
+  for (; el && !rgb; el = el.parentElement) {
+    const m = getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
+    if (m && m.length >= 3 && (m.length < 4 || Number(m[3]) > 0.5)) rgb = m.slice(0, 3).map(Number);
+  }
+  if (!rgb) rgb = matchMedia("(prefers-color-scheme: dark)").matches ? [0, 0, 0] : [255, 255, 255];
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  r.dataset.markbg = lum > 0.18 ? "light" : "dark";
+}
+new MutationObserver(() => markBg()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-cards", "class"] });
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => markBg()); } catch {}
+
 // The early price's last day in the site's time zone (update 99): the day the creator picked, the
 // same for every visitor. `tz_min` is minutes east of UTC; an older server without it falls back to
 // the visitor's own time zone, as before.
 function earlyDay(untilMs, tzMin) {
-  if (typeof tzMin !== "number") return new Date(untilMs - 1).toLocaleDateString(undefined, { dateStyle: "medium" });
-  return new Date(untilMs - 1 + tzMin * 60000).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+  return siteDate(untilMs - 1, tzMin);
 }
 // "Save 17% vs monthly": a longer plan against the shortest one, at regular prices.
 // The creator's own badges (update 98) replace the automatic ones on that plan's card, in their
-// order and colours; the early price's date is written the visitor's way (in the site's time zone). Not on a plan they own.
+// order and colours; the early price's date is "Dec 31, 2026" in the site's time zone. Not on a plan they own.
 function customBadges(d, l) {
   if (!l.badges_custom) return;
   d.querySelectorAll(".cs-early, .cs-save, .cs-badge, .cs-badges").forEach((e) => e.remove());
@@ -2782,7 +2879,7 @@ function customBadges(d, l) {
   const tones = ["accent", "gold", "green", "red", "purple", "grey"];
   const html = (l.badges || []).map((b) => {
     const text = b.kind === "early" && b.until_ms ? `Early price until ${earlyDay(b.until_ms, b.tz_min)}` : b.text;
-    return `<div class="cs-badge t-${tones.includes(b.tone) ? b.tone : "accent"}">${escH(text || "")}</div>`;
+    return `<div class="cs-badge k-${["text", "save", "early"].includes(b.kind) ? b.kind : "text"} t-${tones.includes(b.tone) ? b.tone : "accent"}">${escH(text || "")}</div>`;
   }).join("");
   if (html) lp.insertAdjacentHTML("afterbegin", `<div class="cs-badges">${html}</div>`);
 }

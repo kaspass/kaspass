@@ -13,6 +13,10 @@ pub(crate) const MAX_BADGES: usize = 3;
 pub(crate) const BADGE_MAX: usize = 24;
 /// The colours a badge can have (`web/index.html` draws each, in both looks).
 pub(crate) const TONES: [&str; 6] = ["accent", "gold", "green", "red", "purple", "grey"];
+/// The automatic badges' tones (update 104): "warm" is the early price's gold-orange, which only the
+/// automatic early badge uses; the saving is the accent, drawn as the soft bubble.
+pub(crate) const AUTO_EARLY_TONE: &str = "warm";
+pub(crate) const AUTO_SAVE_TONE: &str = "accent";
 /// Smallest saving the automatic "Save N%" badge shows (as before update 98).
 const AUTO_MIN_PCT: i64 = 5;
 
@@ -90,6 +94,8 @@ pub(crate) struct Plan {
     pub early_until_ms: Option<u64>,
     /// The site's time zone for that date, in minutes east of UTC (update 99).
     pub early_tz_min: Option<i32>,
+    /// That zone's name, when the creator's browser gave it (update 104).
+    pub early_zone: Option<String>,
 }
 
 /// "monthly", "yearly", "weekly" or "daily" for a period (the membership page's rule).
@@ -129,16 +135,19 @@ fn save_words(p: &Plan, base: &Plan, min_pct: i64) -> Option<String> {
     (pct >= min_pct).then(|| format!("Save {pct}% vs {unit}"))
 }
 
-/// A plan's badges, top first, for `/v1/levels`: `{kind, text, tone}`, plus `until_ms` and `tz_min`
-/// on the early price so a page can write the date its own way. `day` gets a time already moved into
-/// the site's time zone (update 99: the text used to be UTC's day). `tone` is empty on the automatic ones (each page
-/// draws those as it always has). Also says whether these are the creator's own list.
+/// A plan's badges, top first, for `/v1/levels`: `{kind, text, tone}`, plus `until_ms`, `tz_min` and
+/// `zone` on the early price so a page can write the date itself ("Dec 31, 2026", drawn from
+/// `tz_min`). `day` gets a time already moved into the site's time zone (update 99: the text used to
+/// be UTC's day). Since update 104 every badge has its tone, the automatic ones too (agreed with Kaspa
+/// Vision, our reply 104): `AUTO_EARLY_TONE` for the early price, `AUTO_SAVE_TONE` for the saving
+/// (drawn as the soft bubble), `accent` for update 97's line of text. Also says whether these are
+/// the creator's own list.
 pub(crate) fn resolve(saved: Option<&Saved>, p: &Plan, all: &[Plan], day: impl Fn(i64) -> String) -> (Vec<serde_json::Value>, bool) {
     let early = |tone: &str| {
         p.early_until_ms.map(|u| {
             let tz = p.early_tz_min.unwrap_or_else(|| crate::prices::guess_zone_min(u as i64));
             let last = u as i64 - 1 + i64::from(tz) * 60_000;
-            serde_json::json!({ "kind": "early", "text": format!("Early price until {}", day(last)), "tone": tone, "until_ms": u, "tz_min": tz })
+            serde_json::json!({ "kind": "early", "text": format!("Early price until {}", day(last)), "tone": tone, "until_ms": u, "tz_min": tz, "zone": p.early_zone })
         })
     };
     match saved {
@@ -165,9 +174,9 @@ pub(crate) fn resolve(saved: Option<&Saved>, p: &Plan, all: &[Plan], day: impl F
                 }
             }
             if let Some(t) = shortest(p, all).and_then(|b| save_words(p, b, AUTO_MIN_PCT)) {
-                out.push(serde_json::json!({ "kind": "save", "text": t, "tone": "" }));
+                out.push(serde_json::json!({ "kind": "save", "text": t, "tone": AUTO_SAVE_TONE }));
             }
-            out.extend(early(""));
+            out.extend(early(AUTO_EARLY_TONE));
             (out, false)
         }
     }
@@ -187,7 +196,7 @@ mod tests {
     use super::*;
 
     fn plan(id: &str, days: u64, amount: f64, early: Option<u64>) -> Plan {
-        Plan { id: id.into(), period_ms: days * 86_400_000, currency: Some("CAD".into()), amount: Some(amount), early_until_ms: early, early_tz_min: None }
+        Plan { id: id.into(), period_ms: days * 86_400_000, currency: Some("CAD".into()), amount: Some(amount), early_until_ms: early, early_tz_min: None, early_zone: None }
     }
     fn day(ms: i64) -> String {
         format!("day {ms}")
@@ -198,9 +207,10 @@ mod tests {
         let all = [plan("m", 30, 10.0, None), plan("y", 365, 100.0, None), plan("t", 365, 200.0, Some(5))];
         let (b, custom) = resolve(None, &all[1], &all, day);
         assert!(!custom);
-        assert_eq!(b, vec![serde_json::json!({ "kind": "save", "text": "Save 17% vs monthly", "tone": "" })]);
+        // Update 104: the automatic badges say their tone too (they were "" through 103).
+        assert_eq!(b, vec![serde_json::json!({ "kind": "save", "text": "Save 17% vs monthly", "tone": "accent" })]);
         let (b, _) = resolve(None, &all[2], &all, day);
-        assert_eq!(b, vec![serde_json::json!({ "kind": "early", "text": "Early price until day 4", "tone": "", "until_ms": 5, "tz_min": 0 })]);
+        assert_eq!(b, vec![serde_json::json!({ "kind": "early", "text": "Early price until day 4", "tone": "warm", "until_ms": 5, "tz_min": 0, "zone": null })]);
         // Update 97's single line stays on top of the automatic ones.
         let (b, custom) = resolve(Some(&Saved::Text("Most popular".into())), &all[1], &all, day);
         assert!(!custom);
@@ -222,6 +232,15 @@ mod tests {
             assert_eq!(b[0]["tz_min"], -480);
             assert_eq!(b[0]["until_ms"], u);
         }
+        // Update 104: the zone's name goes with the offset when the creator's browser gave it.
+        // B.C. is UTC-7 all year since March 8, 2026, so Dec 31's midnight there is 07:00 UTC.
+        let u = 1_798_786_800_000u64;
+        let mut p = plan("t", 365, 200.0, Some(u));
+        p.early_tz_min = Some(-420);
+        p.early_zone = Some("America/Vancouver".into());
+        let (b, _) = resolve(None, &p, std::slice::from_ref(&p), iso);
+        assert_eq!(b[0]["text"], "Early price until Dec 31, 2026");
+        assert_eq!((b[0]["tz_min"].as_i64(), b[0]["zone"].as_str(), b[0]["tone"].as_str()), (Some(-420), Some("America/Vancouver"), Some("warm")));
     }
 
     #[test]

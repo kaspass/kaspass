@@ -269,7 +269,9 @@ It's on for test networks only. On mainnet it stays off, with no switch, until a
 **Card styles:** in the dashboard (Your page › Plans on your page › Card style) the creator picks how the plan cards look:
 - **KasPass** (the default): compact cards whose details fold away.
 - **Open:** every plan's details shown, bigger prices, pill buttons, and the promotion as a boxed offer ("Running now", picture, line, who qualifies, end date), in the creator's own colours and fonts.
-- **Kaspa Vision:** Open, in Kaspa Vision's exact colours, fonts and sizes (day and night, following `?theme=`). It uses Space Grotesk, bundled with the program.
+- **Kaspa Vision:** the price card kaspa.vision and pass.kaspa.vision share (update 104, Kaspa Vision's design C): its colours by day and by night (following `?theme=`), Bricolage Grotesque and IBM Plex Sans on the whole page (bundled with the program, SIL Open Font License), coloured bubbles, check marks on the features, rows that line up across the cards and 48 px buttons. `/v1/page` then also carries `card_spec`, generated from the same values as `web/cards.css` (`src/api/cardspec.rs`), so another site can draw the same card.
+
+Every style shows the official Kaspa mark beside a KAS amount: the two files from Kaspa's media kit (`web/kaspa-mark-on-dark.svg` and `web/kaspa-mark-on-light.svg`), chosen by how light the card is, never recoloured.
 
 The Open styles can also **highlight a plan** (a thicker outline, and the other plans' buttons become outlined), and show "Save N% vs monthly" on a longer plan that costs less than the shortest one at regular prices. Saved in `page.json` (`card_style`, `highlight`). A link may pick a style with `?style=kaspass`, `?style=open` or `?style=kaspa-vision`; anything else is ignored, and the choice is remembered for the tab. A style only changes how the cards look, never where buttons go.
 

@@ -382,6 +382,22 @@ pub struct Founding {
     /// Missing on prices saved before 99; `zone_min` then reads it from `until_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tz_min: Option<i32>,
+    /// Update 104: the creator's time zone's name ("America/Vancouver"), from their browser, saved
+    /// with `tz_min`. Pages draw the date from `tz_min`; the name is there so a later change of the
+    /// zone's rules can be spotted (a creator re-saves the date and both update).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+}
+
+/// A time zone name as a browser gives it (`Intl.DateTimeFormat().resolvedOptions().timeZone`):
+/// "America/Vancouver", "Europe/Berlin", "UTC". Anything else is dropped, never guessed.
+pub fn clean_zone(z: Option<&str>) -> Option<String> {
+    let z = z?.trim();
+    let ok = (1..=64).contains(&z.len())
+        && z.chars().all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
+        && z.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && (z.contains('/') || z == "UTC");
+    ok.then(|| z.to_string())
 }
 
 impl Founding {
@@ -598,7 +614,7 @@ mod founding_day_tests {
     use super::*;
 
     fn f(until_ms: i64, tz_min: Option<i32>) -> Founding {
-        Founding { amount: 1.0, until_ms, tz_min }
+        Founding { amount: 1.0, until_ms, tz_min, zone: None }
     }
 
     #[test]

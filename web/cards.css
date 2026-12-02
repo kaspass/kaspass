@@ -2,7 +2,10 @@
    <html data-cards="kaspass|open|kaspa-vision">, plus the class "cards-open" for the two open
    styles. "kaspass" is the page's own look (index.html). "open" shows every plan's details with
    pill buttons, in the creator's own colours and fonts. "kaspa-vision" is "open" in Kaspa Vision's
-   exact colours, fonts and sizes (from kaspa.vision's Pricing, round 60). */
+   exact colours, fonts and sizes. Since update 104 it is the shared price card both kaspa.vision and
+   pass.kaspa.vision draw (direction C of Kaspa Vision's design, Dec 2, 2026): its values are the
+   --kv-* variables below, and /v1/page's card_spec is generated from the same values (src/api/cardspec.rs;
+   a unit test fails when the two disagree). Change one, change the other, and tell Kaspa Vision. */
 
 /* The open styles' extra colours, from the creator's own look. */
 :root.cards-open {
@@ -11,22 +14,38 @@
   --cs-ink2: var(--text);
   --cs-warm: var(--teal);
   --cs-soft: var(--line);
-  --cs-kas: var(--teal);
 }
 
 /* Kaspa Vision: night, and day ([data-theme="light"]). */
 :root[data-cards="kaspa-vision"] {
-  --bg: #081013; --panel: #0F1F23; --line: #1C3135; --text: #E6F2EF; --muted: #9DB8B2;
-  --teal: #49EACB; --teal-dim: #2E4A47; --accent-ink: #05211C; --strip: #0B171A;
-  --cs-card: #0F1F23; --cs-inset: #081013; --cs-ink2: #B9CFCA; --cs-warm: #F2A65A; --cs-soft: #16292D; --cs-kas: #70C7BA;
-  --font-head: 'Space Grotesk', system-ui, sans-serif;
-  --font-body: Inter, system-ui, sans-serif;
+  /* card_spec colors.night (6-digit hex, the spec's names) */
+  --kv-bg: #081013; --kv-card: #0F1F23; --kv-inset: #081013; --kv-soft: #16292D; --kv-line: #1C3135; --kv-line2: #2E4A47;
+  --kv-ink: #E6F2EF; --kv-ink2: #B9CFCA; --kv-muted: #9DB8B2; --kv-accent: #49EACB; --kv-accent-ink: #05211C;
+  --kv-warm: #F2A65A; --kv-warm-ink: #0F1F23; --kv-save-fill: #17383A; --kv-save-ink: #49EACB; --kv-check: #4CC27E;
+  /* card_spec sizes (CSS pixels) and weights */
+  --kv-size-pad: 24px; --kv-size-pad-narrow: 20px; --kv-size-radius: 18px; --kv-size-gap: 10px; --kv-size-name: 20px;
+  --kv-size-about: 14.5px; --kv-size-badge: 11px; --kv-size-amount: 36px; --kv-size-unit: 16px; --kv-size-per: 14px;
+  --kv-size-set-at: 13.5px; --kv-size-note: 13.5px; --kv-size-includes: 14px; --kv-size-perk: 14.5px; --kv-size-perk-gap: 8px;
+  --kv-size-button-h: 48px; --kv-size-button: 15px; --kv-size-highlight: 2px; --kv-size-offer-radius: 14px; --kv-size-offer-pad: 16px;
+  --kv-size-mark: 28px; --kv-size-mark-gap: 8px;
+  --kv-w-name: 700; --kv-w-amount: 700; --kv-w-unit: 700; --kv-w-includes: 600; --kv-w-badge: 600; --kv-w-button: 600;
+  /* The page's own variables, from the values above. */
+  --bg: var(--kv-bg); --panel: var(--kv-card); --line: var(--kv-line); --text: var(--kv-ink); --muted: var(--kv-muted);
+  --teal: var(--kv-accent); --teal-dim: var(--kv-line2); --accent-ink: var(--kv-accent-ink); --strip: #0B171A;
+  --cs-card: var(--kv-card); --cs-inset: var(--kv-inset); --cs-ink2: var(--kv-ink2); --cs-warm: var(--kv-warm); --cs-soft: var(--kv-soft);
+  --kp-mark: url("/assets/kaspa-mark-on-dark.svg");
+  /* The whole pay page in kaspa.vision's lettering (card_spec fonts). */
+  --font-head: 'Bricolage Grotesque', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
   --r-card: 18px; --r-btn: 999px;
 }
 :root[data-cards="kaspa-vision"][data-theme="light"] {
-  --bg: #F4F9F7; --panel: #FFFFFF; --line: #D3E3DE; --text: #0B2420; --muted: #4A6863;
-  --teal: #137F6D; --teal-dim: #AFC9C2; --accent-ink: #FFFFFF; --strip: #E9F3F0;
-  --cs-card: #FFFFFF; --cs-inset: #F4F9F7; --cs-ink2: #2F4D48; --cs-warm: #B35A0E; --cs-soft: #E0ECE8; --cs-kas: #3F8F8C;
+  /* card_spec colors.day */
+  --kv-bg: #F4F9F7; --kv-card: #FFFFFF; --kv-inset: #F4F9F7; --kv-soft: #E0ECE8; --kv-line: #D3E3DE; --kv-line2: #AFC9C2;
+  --kv-ink: #0B2420; --kv-ink2: #2F4D48; --kv-muted: #4A6863; --kv-accent: #137F6D; --kv-accent-ink: #FFFFFF;
+  --kv-warm: #B35A0E; --kv-warm-ink: #FFFFFF; --kv-save-fill: #D9EAE6; --kv-save-ink: #0F6B5C; --kv-check: #17753F;
+  --strip: #E9F3F0;
+  --kp-mark: url("/assets/kaspa-mark-on-light.svg");
 }
 :root[data-cards="kaspa-vision"] body { background: var(--bg); color: var(--text); }
 :root[data-cards="kaspa-vision"] a:not(.btn) { color: var(--teal); }
@@ -82,7 +101,6 @@
 .cards-open .lvl .cs-save { display: flex; background: var(--teal); color: var(--accent-ink); margin-bottom: 6px; }
 .cards-open .lvl .cs-badge { padding: 4px 10px; letter-spacing: .8px; font: 600 12px/1.3 var(--font-body); }
 .cards-open .lvl .cs-badge + .cs-save { margin-top: 0; }
-.cards-open .lvl .kasmark { background: var(--cs-kas); }
 .cards-open .lvl .lp > .kaslead { font-size: inherit; }
 .cards-open .lvl .fiatline { font-size: 15px; margin-top: 6px; }
 .cards-open .lvl .fiatline s.cs-reg { font-size: inherit; margin: 0 3px; }
@@ -91,11 +109,7 @@
   display: flex; align-items: center; gap: 8px; width: fit-content; margin-top: 10px; padding: 6px 12px;
   border-radius: 999px; background: var(--cs-inset); border: 1px solid var(--line); font: 600 14px/1.3 var(--font-body); color: var(--text);
 }
-.cards-open .lvl .kasline::before {
-  content: ""; flex: none; width: 18px; height: 18px; background: var(--cs-kas);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M22.3,7.5c-.6-1.4-1.5-2.6-2.5-3.7-1-1-2.3-1.8-3.7-2.4-1.3-.6-2.8-.8-4.3-.8s-3.1,0-4.4.6c-1.4.6-2.5,1.6-3.6,2.7-1,1-2.2,2.1-2.8,3.5-.6,1.3-.4,2.9-.4,4.5s.1,3,.7,4.3c.6,1.4,1.7,2.3,2.8,3.4,1,1,2,2.3,3.3,2.8,1.3.6,2.9.9,4.4.9s3-.5,4.3-1c1.4-.6,2.6-1.5,3.6-2.5s1.9-2.3,2.4-3.7c.6-1.3,1.2-2.8,1.2-4.3s-.4-2.9-1-4.3ZM15,18.4h0l-2.4-.4.7-4.7-5,3.9-1.5-1.9,4.4-3.4-4.4-3.4,1.5-1.9,5,3.9-.7-4.7,2.4-.4,1,6.5s-1,6.5-1,6.5Z'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M22.3,7.5c-.6-1.4-1.5-2.6-2.5-3.7-1-1-2.3-1.8-3.7-2.4-1.3-.6-2.8-.8-4.3-.8s-3.1,0-4.4.6c-1.4.6-2.5,1.6-3.6,2.7-1,1-2.2,2.1-2.8,3.5-.6,1.3-.4,2.9-.4,4.5s.1,3,.7,4.3c.6,1.4,1.7,2.3,2.8,3.4,1,1,2,2.3,3.3,2.8,1.3.6,2.9.9,4.4.9s3-.5,4.3-1c1.4-.6,2.6-1.5,3.6-2.5s1.9-2.3,2.4-3.7c.6-1.3,1.2-2.8,1.2-4.3s-.4-2.9-1-4.3ZM15,18.4h0l-2.4-.4.7-4.7-5,3.9-1.5-1.9,4.4-3.4-4.4-3.4,1.5-1.9,5,3.9-.7-4.7,2.4-.4,1,6.5s-1,6.5-1,6.5Z'/%3E%3C/svg%3E") center / contain no-repeat;
-}
+.cards-open .lvl .kasline::before { content: ""; flex: none; width: 18px; height: 18px; background: var(--kp-mark) center / contain no-repeat; }
 .cards-open .lvl .kasline.fnote { display: block; padding: 0; margin-top: 8px; border: 0; background: none; font: 400 14px/1.45 var(--font-body); color: var(--muted); }
 .cards-open .lvl .kasline.fnote::before { content: none; }
 .cards-open .lvl .also { font-size: 14px; margin: -8px 0 0; }
@@ -135,4 +149,97 @@
   .cards-open .lvl.hl { padding: 23px; }
   .cards-open .lvl .lp { font-size: 38px; }
   .cards-open .lvl .ln { font-size: 22px; }
+}
+
+/* ---------- The shared price card (update 104): "kaspa-vision" only. ----------
+   Kaspa Vision's build sheet, direction C: sizes, the soft save bubble, check marks on the perks,
+   rows that line up across cards, the 48 px button, and the four states only this page has.
+   index.js wraps the badges in .cs-brow and the amount in .kv-amt for this style, and reserves each
+   row's tallest height when cards sit side by side (kvRows). */
+:root[data-cards="kaspa-vision"] .levels { gap: 24px; }
+:root[data-cards="kaspa-vision"] .lvl { padding: var(--kv-size-pad); border-radius: var(--kv-size-radius); gap: var(--kv-size-gap); background: var(--kv-card); border: 1px solid var(--kv-line); color: var(--kv-ink); font: 400 15px/1.5 var(--font-body); }
+:root[data-cards="kaspa-vision"] .lvl.hl { border: var(--kv-size-highlight) solid var(--kv-accent); padding: calc(var(--kv-size-pad) - 1px); }
+:root[data-cards="kaspa-vision"] .lvl.sel { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kv-accent) 25%, transparent); }
+:root[data-cards="kaspa-vision"] .lvl .ln { font: var(--kv-w-name) var(--kv-size-name)/1.2 var(--font-head); letter-spacing: -0.01em; text-wrap: balance; color: var(--kv-ink); }
+:root[data-cards="kaspa-vision"] .lvl .lsub { margin: 0; font-size: var(--kv-size-about); line-height: 1.45; color: var(--kv-muted); }
+
+/* Badges: one row of bubbles, 6 px apart. Capitals come from the style, not the words. */
+:root[data-cards="kaspa-vision"] .lvl .cs-brow { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+:root[data-cards="kaspa-vision"] .lvl .cs-brow:empty { display: none; }
+:root[data-cards="kaspa-vision"] .levels.kv-rows .lvl .cs-brow:empty:not([hidden]) { display: flex; }
+:root[data-cards="kaspa-vision"] .lvl .kv-ph[hidden], :root[data-cards="kaspa-vision"] .lvl .cs-brow[hidden] { display: none; }
+:root[data-cards="kaspa-vision"] .lvl .cs-badges { display: contents; }
+:root[data-cards="kaspa-vision"] .lvl .cs-early, :root[data-cards="kaspa-vision"] .lvl .cs-save, :root[data-cards="kaspa-vision"] .lvl .cs-badge {
+  display: inline-flex; align-items: center; width: auto; max-width: 100%; margin: 0; padding: 4px 9px; border-radius: 13px;
+  font: var(--kv-w-badge) var(--kv-size-badge)/1.3 var(--font-body); letter-spacing: .06em; text-transform: uppercase; overflow-wrap: anywhere;
+  background: var(--kv-accent); color: var(--kv-accent-ink);
+}
+:root[data-cards="kaspa-vision"] .lvl .cs-early, :root[data-cards="kaspa-vision"] .lvl .cs-badge.t-warm { background: var(--kv-warm); color: var(--kv-warm-ink); }
+/* The accent tone is the soft bubble with a thin inner line: the automatic saving, and any of the
+   creator's own badges in that tone (card_spec's badge_tones.accent, "soft": true). */
+:root[data-cards="kaspa-vision"] .lvl .cs-save, :root[data-cards="kaspa-vision"] .lvl .cs-badge.t-accent { background: var(--kv-save-fill); color: var(--kv-save-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kv-accent) 45%, transparent); }
+:root[data-cards="kaspa-vision"] .lvl .cs-badge.t-gold { background: #F2C86B; color: #2A1D00; }
+:root[data-cards="kaspa-vision"] .lvl .cs-badge.t-green { background: #3CCF7E; color: #04220F; }
+:root[data-cards="kaspa-vision"] .lvl .cs-badge.t-red { background: #C9302C; color: #FFFFFF; }
+:root[data-cards="kaspa-vision"] .lvl .cs-badge.t-purple { background: #6D4CF0; color: #FFFFFF; }
+:root[data-cards="kaspa-vision"] .lvl .cs-badge.t-grey { background: #56615F; color: #FFFFFF; }
+
+/* The price block: badge row, amount line, "Set at", the visitor's currency, the early note, 10 px apart. */
+:root[data-cards="kaspa-vision"] .lvl .lp { display: flex; flex-direction: column; gap: var(--kv-size-gap); font: var(--kv-w-amount) var(--kv-size-amount)/1.1 var(--font-head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--kv-ink); }
+:root[data-cards="kaspa-vision"] .lvl .lp .was { margin: 0; }
+:root[data-cards="kaspa-vision"] .lvl .kv-amt { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; row-gap: 2px; }
+:root[data-cards="kaspa-vision"] .lvl .lp > .kv-amt > .kaslead { font-size: var(--kv-size-amount); gap: 6px; }
+:root[data-cards="kaspa-vision"] .lvl .kasmark { width: var(--kv-size-mark); height: var(--kv-size-mark); margin-right: calc(var(--kv-size-mark-gap) - 6px); }
+:root[data-cards="kaspa-vision"] .lvl .kasu { font: var(--kv-w-unit) var(--kv-size-unit)/1 var(--font-head); letter-spacing: .02em; }
+:root[data-cards="kaspa-vision"] .lvl .lp .per { font: 400 var(--kv-size-per)/1.3 var(--font-body); letter-spacing: 0; color: var(--kv-muted); white-space: nowrap; margin-left: 2px; }
+:root[data-cards="kaspa-vision"] .lvl .lp s { font: 400 15px/1 var(--font-body); letter-spacing: 0; color: var(--kv-muted); }
+:root[data-cards="kaspa-vision"] .lvl .fiatline, :root[data-cards="kaspa-vision"] .lvl .cvline { margin: 0; font: 400 var(--kv-size-set-at)/1.45 var(--font-body); letter-spacing: 0; color: var(--kv-muted); }
+:root[data-cards="kaspa-vision"] .lvl .fiatline s, :root[data-cards="kaspa-vision"] .lvl .fiatline s.cs-reg { font: inherit; color: inherit; opacity: .8; margin: 0 2px; }
+:root[data-cards="kaspa-vision"] .lvl .kasline.fnote { margin: 0; font: 400 var(--kv-size-note)/1.45 var(--font-body); letter-spacing: 0; color: var(--kv-ink2); }
+:root[data-cards="kaspa-vision"] .lvl .also { margin: 0; font-size: var(--kv-size-note); color: var(--kv-muted); }
+
+/* What each plan includes, with check marks. */
+:root[data-cards="kaspa-vision"] .lvl .det { gap: var(--kv-size-gap); }
+:root[data-cards="kaspa-vision"] .lvl .inc { margin-top: 4px; font: var(--kv-w-includes) var(--kv-size-includes)/1.4 var(--font-body); color: var(--kv-ink); }
+:root[data-cards="kaspa-vision"] .lvl ul { gap: var(--kv-size-perk-gap); font-size: var(--kv-size-perk); line-height: 1.45; color: var(--kv-ink2); }
+:root[data-cards="kaspa-vision"] .lvl ul li { position: relative; padding-left: 24px; }
+:root[data-cards="kaspa-vision"] .lvl ul li::before { content: ""; position: absolute; left: 3px; top: .42em; width: 10px; height: 5px; border-left: 2px solid var(--kv-check); border-bottom: 2px solid var(--kv-check); transform: rotate(-45deg); }
+
+/* The button: filled on the highlighted plan, outlined in "line 2" on the others; 48 px. */
+:root[data-cards="kaspa-vision"] .lvl > button:not(.more-t):not(.chg) { min-height: var(--kv-size-button-h); margin-top: 6px; padding: 8px 18px; border-radius: 999px; font: var(--kv-w-button) var(--kv-size-button)/1.25 var(--font-body); }
+:root[data-cards="kaspa-vision"] .lvl > button.ghost:not(.chg),
+:root[data-cards="kaspa-vision"] .levels.has-hl .lvl:not(.hl) > button:not(.more-t):not(.chg) { background: transparent; color: var(--kv-ink); border: 1px solid var(--kv-line2); }
+:root[data-cards="kaspa-vision"] .lvl > button.ghost:not(.chg):hover,
+:root[data-cards="kaspa-vision"] .levels.has-hl .lvl:not(.hl) > button:not(.more-t):not(.chg):hover { border-color: var(--kv-accent); }
+:root[data-cards="kaspa-vision"] .lvl > button:not(.chg):focus-visible { outline: 3px solid var(--kv-accent); outline-offset: 3px; }
+:root[data-cards="kaspa-vision"] .lvl > button:not(.chg):disabled { background: var(--kv-soft); border: 1px solid var(--kv-line); color: var(--kv-muted); cursor: not-allowed; opacity: 1; }
+:root[data-cards="kaspa-vision"] .lvl > button + button, :root[data-cards="kaspa-vision"] .lvl > .trialhint + button { margin-top: 0; }
+
+/* The offer box. */
+:root[data-cards="kaspa-vision"] .lvl .promo { margin: 4px 0; padding: var(--kv-size-offer-pad); border-radius: var(--kv-size-offer-radius); background: var(--kv-inset); border: 1px solid var(--kv-warm); }
+:root[data-cards="kaspa-vision"] .lvl .promo .pe { margin-top: 8px; }
+:root[data-cards="kaspa-vision"] .lvl .promo button.claim { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 8px 18px; border: 0; border-radius: 999px; background: var(--kv-accent); color: var(--kv-accent-ink); font: 600 15px/1.25 var(--font-body); }
+:root[data-cards="kaspa-vision"] .lvl .promo button.claim:focus-visible { outline: 3px solid var(--kv-accent); outline-offset: 3px; }
+
+/* State 1, "You have this plan": the chip, the statement in the amount's row, the end line. */
+:root[data-cards="kaspa-vision"] .lvl .ln .yours { display: inline-flex; margin-left: 0; padding: 3px 9px; border-radius: 13px; background: var(--kv-accent); color: var(--kv-accent-ink); font: 600 11px/1.3 var(--font-body); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+:root[data-cards="kaspa-vision"] .lvl .lp .have, :root[data-cards="kaspa-vision"] .lvl.owned .lp .have { font: 700 22px/1.2 var(--font-head); letter-spacing: -0.01em; color: var(--kv-accent); }
+:root[data-cards="kaspa-vision"][data-theme="light"] .lvl .lp .have { color: var(--kv-save-ink); }
+:root[data-cards="kaspa-vision"] .lvl.owned .lp { font-size: 22px; }
+:root[data-cards="kaspa-vision"] .lvl .lp .per.endline { display: block; margin: 0; white-space: normal; font-size: var(--kv-size-note); line-height: 1.45; color: var(--kv-ink2); }
+:root[data-cards="kaspa-vision"] .lvl .noact, :root[data-cards="kaspa-vision"] .lvl .trialnote, :root[data-cards="kaspa-vision"] .lvl .trialno { margin: 0; font-size: var(--kv-size-note); line-height: 1.45; color: var(--kv-muted); }
+/* State 2, "You chose": the small label, the ring (.sel above) and "Change plan", 44 px tall. */
+:root[data-cards="kaspa-vision"] .lvl .yourtag { margin: 0 0 -4px; font: 700 11.5px/1.2 var(--font-body); letter-spacing: .8px; text-transform: uppercase; color: var(--kv-accent); }
+:root[data-cards="kaspa-vision"][data-theme="light"] .lvl .yourtag { color: var(--kv-save-ink); }
+:root[data-cards="kaspa-vision"] .lvl .chg { align-self: center; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--kv-accent); font: 600 14px var(--font-body); text-decoration: underline; text-underline-offset: 3px; }
+:root[data-cards="kaspa-vision"][data-theme="light"] .lvl .chg { color: var(--kv-save-ink); }
+/* State 4, "Price unavailable right now": the plan's own price big, a quiet notice. */
+:root[data-cards="kaspa-vision"] .lvl .kasline.pu, :root[data-cards="kaspa-vision"] .lvl .until { display: block; width: auto; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--kv-inset); border: 1px dashed var(--kv-line2); font: 400 var(--kv-size-note)/1.45 var(--font-body); letter-spacing: 0; color: var(--kv-ink2); }
+:root[data-cards="kaspa-vision"] .lvl .kasline.pu::before { content: none; }
+
+@media (max-width: 700px) {
+  :root[data-cards="kaspa-vision"] .lvl { padding: var(--kv-size-pad-narrow); }
+  :root[data-cards="kaspa-vision"] .lvl.hl { padding: calc(var(--kv-size-pad-narrow) - 1px); }
+  :root[data-cards="kaspa-vision"] .lvl .lp { font-size: var(--kv-size-amount); }
+  :root[data-cards="kaspa-vision"] .lvl .ln { font-size: var(--kv-size-name); }
 }
