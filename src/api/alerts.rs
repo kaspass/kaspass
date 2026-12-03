@@ -115,7 +115,7 @@ async fn message(s: &AppState, level_name: &str, e: &crate::indexer::Event, note
     })
 }
 
-async fn dm_creator(s: &AppState, text: &str) {
+pub(super) async fn dm_creator(s: &AppState, text: &str) {
     let owner = owner_hash_of(&site_owner(s)).map(|h| h.to_string()).unwrap_or_default();
     dm_owner(s, &owner, text).await;
 }
@@ -228,7 +228,7 @@ mod tests {
     use super::*;
 
     fn ev(kind: &str) -> crate::indexer::Event {
-        crate::indexer::Event { txid: "t".into(), kind: kind.into(), owner_hash: "o".into(), amount_sompi: 0, fee_sompi: 0, creator_sompi: 0, voucher: false, time_ms: 0 }
+        crate::indexer::Event { txid: "t".into(), kind: kind.into(), owner_hash: "o".into(), amount_sompi: 0, fee_sompi: 0, creator_sompi: 0, voucher: false, time_ms: 0, payer: None }
     }
 
     #[test]

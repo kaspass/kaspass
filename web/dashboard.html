@@ -113,6 +113,9 @@ h2 { font: 600 20px/1.25 var(--font-head); letter-spacing: -0.01em; }
 :where(button:active:not(:disabled)) { transform: translateY(1px); }
 :where(button:disabled) { opacity: .45; cursor: default; }
 button.ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
+/* Update 105: sortable column headers (each is a button, with aria-sort on its cell). */
+button.sortbtn { background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: inherit; color: inherit; cursor: pointer; text-align: left; }
+button.sortbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.ghost:hover:not(:disabled) { border-color: var(--accent-dim); background: var(--raise); filter: none; }
 button.sm { min-height: 34px; padding: 0 13px; font-size: 13.5px; }
 button.big { min-height: 50px; padding: 0 24px; font-size: 16px; }
@@ -503,6 +506,10 @@ details.fold > .foldbody { padding: 0 var(--s5) var(--s5); display: grid; gap: v
   table.stack.acts td.a-paid::after { content: " paid,"; }
   table.stack.acts td.a-you::after { content: " to you"; }
   table.stack.acts td.a-fee { display: none; }
+  /* Update 105: on a phone the sort buttons stay, as one row above the list. */
+  table.stack tr.sorthead:first-child { display: flex; flex-wrap: wrap; gap: 6px 12px; border: 0; background: none; padding: 0 0 6px; }
+  table.stack tr.sorthead th { display: inline-block; border: 0; padding: 0; }
+  table.stack.acts td.a-by, table.stack.acts td.a-tx { order: 4; }
   .mnote { background: var(--card); border-color: var(--line); width: 100%; }
   .approve { grid-template-columns: 1fr; gap: 0; }
   .approve li { border-top: 0; border-left: 3px solid var(--line); padding: 6px 0 10px 12px; }
@@ -929,6 +936,16 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
     <div class="lvpick offtab" id="levelPick"><span class="muted small">Plan</span><div class="seg" id="levelBtns"></div></div>
 
     <!-- ================= OVERVIEW ================= -->
+    <!-- Update 105: the chain reader's trouble, on every tab (from /v1/health). -->
+    <section class="panel hidden" id="chainBanner" role="status" style="border-color:var(--bad, #e5484d)">
+      <h2 id="chainTitle" style="margin-top:0">This site fell too far behind the network to catch up.</h2>
+      <p class="muted" id="chainText"></p>
+      <div id="chainSkipBox" class="hidden">
+        <p class="small"><b>Skipping ahead</b> moves this site's reading to the oldest block the network still keeps, so as little as possible is skipped. <b>Payments made in the gap won't show</b> in your dashboard (they are still safe on chain and in your vault).</p>
+        <button id="chainSkip" class="ghost">Skip ahead</button>
+        <span class="small" id="chainSkipMsg" role="status"></span>
+      </div>
+    </section>
     <div class="pane" data-pane="overview">
       <div class="pagehead">
         <div><h1 class="page">Overview</h1><p class="lead" id="ovLead">Only you see this page. Anything that moves money asks for your approval in Kaspire first.</p></div>
@@ -1154,10 +1171,17 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
       <div class="pagehead"><div><h1 class="page">Members</h1><p class="lead">Everyone with a membership right now, and what's happened lately.</p></div><div class="pickslot"></div></div>
       <section class="panel">
         <div class="panelhead"><h2>Members</h2><span class="muted small">Notes are only for you.</span></div>
+        <div class="filterrow" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:8px 0" data-public>
+          <label>Show <select id="memFilter" aria-label="Which members to show"><option value="all">All</option><option value="member">Paid by members</option><option value="given">Given by you</option><option value="free">Free months</option><option value="own">Your own test buys</option></select></label>
+          <span class="muted small">Gifts and test buys from your own wallets are your own KAS, not income. Your own wallets are listed in <a href="#settings" data-go="settings">Settings</a>.</span>
+        </div>
         <div class="tablewrap"><table id="members" class="stack"></table></div>
       </section>
       <section class="panel">
         <h2>Activity</h2>
+        <div class="filterrow" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:8px 0" data-public>
+          <label>Show <select id="actFilter" aria-label="Which payments to show"><option value="all">All</option><option value="member">Paid by members</option><option value="given">Given by you</option><option value="free">Free months</option><option value="own">Your own test buys</option></select></label>
+        </div>
         <div class="tablewrap"><table id="activity" class="stack"></table></div>
       </section>
       <section class="panel">
@@ -1427,6 +1451,16 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
         <button data-sub="tech">Technical details</button>
       </nav>
       <div class="subpane" data-subpane="general">
+        <section class="panel" id="ownPanel">
+          <h2>Your own wallets</h2>
+          <p class="muted small">Payments from these wallets are your own KAS: a membership you gave someone, or your own test buy. They show as "Given by you" or "Your own test buy", never as sales, and the tax download marks them the same way. Changing this list relabels past payments; nothing on chain changes.</p>
+          <ul id="ownList" class="plain" style="list-style:none;padding:0;margin:8px 0"></ul>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+            <label style="flex:1;min-width:240px">Add a wallet of yours<input id="ownAdd" class="mono" placeholder="kaspa:… address, or a name like you.kas or you.k" autocomplete="off"></label>
+            <button id="ownAddGo" class="ghost">Add</button>
+          </div>
+          <p class="small" id="ownMsg" role="status"></p>
+        </section>
         <section class="panel hidden" id="visPanel">
           <h2>Who can see your page</h2>
           <div style="display:grid;gap:12px;margin-top:var(--s3)">
@@ -1615,7 +1649,7 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
 
 <script src="/assets/kaspire-mobile.js?v=2"></script>
 <script src="/assets/dash-theme.js?v=1"></script>
-<script src="/assets/dashboard.js?v=84"></script>
+<script src="/assets/dashboard.js?v=85"></script>
 <script src="/assets/walk.js?v=2"></script>
 </body>
 </html>

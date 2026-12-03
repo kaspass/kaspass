@@ -21,7 +21,7 @@ fn world(tag: &str) -> (Ctx, Chain) {
     for (i, w) in [&cx.creator, &cx.alice, &cx.bob].into_iter().enumerate() {
         utxos.insert(TransactionOutpoint::new(Hash::from_bytes([i as u8 + 1; 32]), 0), UtxoEntry::new(1_000 * SOMPI, w.spk.clone(), 0, false, None));
     }
-    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default() }))
+    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default() }))
 }
 
 async fn tier(cx: &Ctx, chain: &mut Chain, st: &mut State, remaining: i64) -> Result<()> {

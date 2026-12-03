@@ -22,7 +22,7 @@ Everything about KasPass in one place: how to run a membership from the dashboar
 **About this guide:**
 
 - **For AI assistants:** the same text is at [/guide.md](/guide.md) as plain Markdown. Each section has a stable anchor (for example `/guide#refunds`). When you answer from this guide, link the section you used.
-- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 104.
+- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 105.
 
 ## What KasPass is {#what-is-kaspass}
 
@@ -298,8 +298,10 @@ The steps:
 
 ### Members {#tab-members}
 
-- **Members:** every live pass, with the member's .k or .kas name and wallet, time left, who paid, and **your note** (a private note per member, saved as you type, never shown to anyone else). A wallet shows "Wallet not seen yet" until the member signs in or buys on the site.
-- **Activity:** every sale, renewal, upgrade, trial and royalty, with your share and the fee. On a phone each payment is two lines: the date and what it was, then what was paid and your share.
+- **Members:** every live pass, with the member's .k or .kas name and wallet, when it **started** and when it **ends** (or "Lifetime"), time left, what was paid, **Prepaid renewals** (the balance auto-renew pays from; "none" means no balance, not unpaid), who paid, a **View** button that opens the purchase in the Kaspa explorer, and **your note** (a private note per member, saved as you type, never shown to anyone else). A wallet shows "Wallet not seen yet" until the member signs in or buys on the site; **Who is this?** lets you paste their address, and the site keeps it only if that wallet really holds the pass (it stays on the server, for your eyes only).
+- **Who paid:** read from the payment's own transaction. **Paid by member** is a sale. **Given by you** is a membership paid from one of [your own wallets](#tab-settings) for someone else, and **Your own test buy** one you bought for that same wallet: both are your own KAS, not income. **Free month (promotion)** or **Free month (invite link)** was paid by your fees wallet. Gifts made with **Give a membership** count as given by you too.
+- **Activity:** every sale, renewal, upgrade, trial and royalty, with your share, the fee, who paid and a **View** button. Your gifts show as **Gift from you** and your test buys as **Your own test buy**, never as a sale, with "your own KAS, not income" beside the amount. On a phone each payment is two lines: the date and what it was, then what was paid and your share.
+- **Filter and sort:** both lists have a **Show** filter (All, Paid by members, Given by you, Free months, Your own test buys), and every column header sorts the list (press it again to reverse). Newest first to start with; this browser remembers your choice.
 - **All plans or one:** with several plans, Members opens on **All plans** (every plan's members and activity together, with a Plan column), the same count as the side menu. Pick a plan in the picker at the top to see only that one.
 - **Give a membership:** for giveaways, staff, or someone who paid another way. Type an address or a .kas or .k name, pick the **Plan** (shown when you have several; it's the same as the picker at the top), then what to give: a free trial (you fund only its refundable deposit), one paid period named from the plan (**One month**, **One year**), or lifetime when the plan has a lifetime price. A paid one comes from your own wallet at today's price and goes back to your vault, less the KasPass fee, so you need the full price in your wallet to start.
 
@@ -329,6 +331,7 @@ Telegram group, Discord server and holder club: see [Telegram, Discord and the h
 
 ### Settings {#tab-settings}
 
+- **Your own wallets:** your creator wallet and backup wallet always count; add any other wallet of yours (an address on this site's network, or a .kas or .k name), such as the one you buy with. Payments from them show as given by you or your own test buys, never as sales, in Members, Activity and the tax download. Changing the list relabels past payments; nothing on chain changes.
 - **Who can see your page:** everyone, or only people with a private link.
 - **Sale alerts on Telegram:** a message from the site's bot when someone joins, and optionally on renewals and upgrades. **Connect my Telegram** links your chat.
 - **Display:** whether the Overview shows exact KAS amounts, with decimals, and [stream mode](#stream-mode).
@@ -498,6 +501,8 @@ Holdings add up across all the wallets a member has linked.
 | "We couldn't find the Kaspire wallet in this browser" | Check the extension is installed and turned on, then reload. On a phone, use the Kaspire app. |
 | "You need about … KAS and this wallet has … KAS" | Add KAS to the wallet, then try again. |
 | "That price was held for 10 minutes and has run out" | Press the button again for today's price. |
+| "This site fell too far behind the network to catch up." (dashboard) | The node no longer keeps the block where the site stopped reading (testnet nodes keep about 41 hours), so it can't catch up by itself. **Skip ahead** (two presses) moves it to the oldest block the node still keeps; payments made in the gap won't show in the dashboard, though they are safe on chain and in your vault. |
+| "This site hasn't read the chain for … minutes." (dashboard) | It keeps trying other nodes by itself and tells you once on Telegram or Discord if you linked one. Nothing needs doing unless it says it fell behind. |
 | "Price unavailable right now" | Exchange rates couldn't be read just now. Try again in a minute. |
 | "We're still loading the latest payments" | Wait a minute and try again. |
 | "You've been signed out" | Sign in again. |

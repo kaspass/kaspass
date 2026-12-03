@@ -3,7 +3,8 @@
 // networks' look, plan parts with their own fills, the holder discount in Prices & sales), and
 // Give a membership's Plan choice and period names (95), the update 97 dashboard fixes, update 98's badges and Plans tab on a phone,
 // update 99's badge previews, early-price date, "All plans" on Members, skip link and phone layouts,
-// and update 101's Get started guide, locked-in list and second press before creating a plan.
+// update 101's Get started guide, locked-in list and second press before creating a plan, and
+// update 105's Members and Activity (who paid, filter, dates, sorting), Your own wallets and the chain banner.
 // Run by dev/check.sh against the local simulated site, after dev/pages.js.
 //
 // Signing in: a stand-in for Kaspire signs the sign-in message with the simulator's creator test
@@ -430,6 +431,105 @@ const leaks = require('./leaks.js');
   } else check('fees wallet: the simulated site has a fees wallet for the step 7 check', false);
 
 
+  // ---- Update 105: Members and Activity tell your gifts from sales; the chain banner ----
+  {
+    await p.evaluate(() => showTab('members')); await p.waitForTimeout(800);
+    const heads = await p.evaluate(() => [...document.querySelectorAll('#members th')].map((t) => ({ t: t.textContent.replace(/[▲▼]/g, '').trim(), sort: t.getAttribute('aria-sort'), btn: !!t.querySelector('button.sortbtn') })));
+    check('members (105): every sortable header is a button with aria-sort; newest first by Started', heads.filter((h) => h.btn).length >= 8 && heads.every((h) => !h.btn || h.sort) && heads.some((h) => h.t === 'Started' && h.sort === 'descending'), heads);
+    const fx105 = await p.evaluate(() => {
+      const now = Date.now(), d = 86400000, hx = (c) => c.repeat(64 / c.length);
+      const ME = 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je';
+      const P = (h, kind, start, extra) => ({ owner_hash: hx(h), owner_address: null, active: true, expiry_ms: now + 20 * d, kind: 'monthly', paid_sompi: 100e8, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: null, txid: hx('9' + h + '0'), purchase_txid: hx('8' + h + '0'), start_ms: now - start * d, payer_kind: kind, payer: null, ...extra });
+      window.__saved105 = { passes: data.passes, events: data.events, free: data.free_txids, all: ALL };
+      data.passes = [P('a1', 'gift_from_you', 5, { payer: ME }), P('b2', 'member', 1, { payer: ME.replace('qq789', 'qq788') }), P('c3', 'own_test', 3, { payer: ME, owner_address: ME, lifetime: true }), P('d4', 'free_month', 2)];
+      data.free_txids = { [hx('8d40')]: 'promotion' };
+      data.events = [
+        { txid: hx('8a10'), kind: 'monthly', owner_hash: hx('a1'), amount_sompi: 100e8, fee_sompi: 0, creator_sompi: 100e8, time_ms: now - 5 * d, payer: ME, payer_kind: 'gift_from_you' },
+        { txid: hx('8c30'), kind: 'monthly', owner_hash: hx('c3'), amount_sompi: 100e8, fee_sompi: 0, creator_sompi: 100e8, time_ms: now - 3 * d, payer: ME, payer_kind: 'own_test' },
+        { txid: hx('8b20'), kind: 'monthly', owner_hash: hx('b2'), amount_sompi: 100e8, fee_sompi: 0, creator_sompi: 100e8, time_ms: now - 1 * d, payer: ME, payer_kind: 'member' },
+        { txid: hx('8d40'), kind: 'monthly', owner_hash: hx('d4'), amount_sompi: 1e8, fee_sompi: 0, creator_sompi: 1e8, time_ms: now - 2 * d, payer_kind: 'free_month' },
+      ];
+      ALL = null; MEM_ALL = false; render();
+      const rows = [...document.querySelectorAll('#members tr:has(td .mnote)')].map((r) => ({ by: r.querySelector('td[data-l="Paid by"]').textContent, start: r.querySelector('td[data-l="Started"]').textContent, ends: r.querySelector('td[data-l="Ends"]').textContent }));
+      const heads = [...document.querySelectorAll('#members th')].map((t) => t.textContent.replace(/[▲▼]/g, '').trim());
+      return { rows, heads };
+    });
+    check('members (105): "Prepaid" is now "Prepaid renewals"; Started, Ends and Paid by columns', ['Prepaid renewals', 'Started', 'Ends', 'Paid by', 'Transaction'].every((w) => fx105.heads.includes(w)) && !fx105.heads.includes('Prepaid'), fx105.heads);
+    const by = fx105.rows.map((r) => r.by);
+    check('members (105): the labels from who paid: Paid by member, Free month (promotion), Your own test buy, Given by you, newest first', /^Paid by member/.test(by[0]) && /^Free month \(promotion\)/.test(by[1]) && /^Your own test buy/.test(by[2]) && /^Given by you/.test(by[3]), fx105);
+    check('members (105): start and end dates as "Dec 3, 2026", "Lifetime" for a lifetime pass', fx105.rows.every((r) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(r.start)) && fx105.rows.some((r) => r.ends === 'Lifetime') && fx105.rows.some((r) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(r.ends)), fx105.rows);
+    const filt = async (sel, v, table) => { await p.selectOption(sel, v); await p.waitForTimeout(150); return p.evaluate((t) => [...document.querySelectorAll(`#${t} tr`)].slice(1).map((r) => r.textContent), table); };
+    const given = await filt('#memFilter', 'given', 'members'), own = await filt('#memFilter', 'own', 'members'), freeM = await filt('#memFilter', 'free', 'members');
+    check('members (105): the filter shows only what it names', given.length === 1 && /Given by you/.test(given[0]) && own.length === 1 && /Your own test buy/.test(own[0]) && freeM.length === 1 && /Free month/.test(freeM[0]), { given, own, freeM });
+    await p.selectOption('#memFilter', 'all');
+    await p.click('#members button.sortbtn[data-key="paid"]'); await p.waitForTimeout(150);
+    const s1 = await p.evaluate(() => ({ sort: document.querySelector('#members button.sortbtn[data-key="paid"]').parentElement.getAttribute('aria-sort'), focus: document.activeElement && document.activeElement.dataset.key }));
+    await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+    const s2 = await p.evaluate(() => ({ sort: document.querySelector('#members button.sortbtn[data-key="paid"]').parentElement.getAttribute('aria-sort'), saved: localStorage.getItem('kaspass.sort.members') }));
+    check('members (105): a header sorts, again reverses (from the keyboard too), and the browser remembers it', s1.sort === 'descending' && s1.focus === 'paid' && s2.sort === 'ascending' && JSON.parse(s2.saved).key === 'paid', { s1, s2 });
+    await p.evaluate(() => localStorage.removeItem('kaspass.sort.members'));
+    const act = await p.evaluate(() => { render(); return [...document.querySelectorAll('#activity tr')].slice(1).map((r) => r.textContent); });
+    check('activity (105): your gifts and test buys aren\'t sales, and say they\'re your own KAS', act.some((t) => /Gift from you/.test(t) && /your own KAS, not income/.test(t)) && act.some((t) => /Your own test buy/.test(t)) && act.some((t) => /Free month \(promotion\)/.test(t)) && act.filter((t) => /Sale/.test(t)).length === 1, act);
+    const af = await filt('#actFilter', 'member', 'activity');
+    check('activity (105): the filter (Paid by members) leaves only real sales', af.length === 1 && /Sale/.test(af[0]), af);
+    await p.selectOption('#actFilter', 'all');
+    const opened = await p.evaluate(() => { render(); const was = window.open; let u = null; window.open = (x) => { u = x; }; document.querySelector('#activity .txview').click(); window.open = was; return u; });
+    check('activity (105): each payment links to its transaction in the explorer', /^https:\/\/explorer(-tn10)?\.kaspa\.org\/txs\/[0-9a-f]{64}$/.test(opened || ''), opened);
+    // "Who is this?": only a matching wallet is kept (the server checks; stubbed here).
+    await ctx.route(/\/v1\/creator\/member-wallet(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, owner_address: 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je' }) }));
+    await p.click('#members .whois >> nth=0');
+    await p.fill('#members .whobox:not(.hidden) input', 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je');
+    await p.click('#members .whobox:not(.hidden) .whogo'); await p.waitForTimeout(400);
+    check('members (105): "Who is this?" fills in the member\'s wallet once the server confirms it', (await p.evaluate(() => data.passes.filter((x) => x.owner_address).length)) >= 2);
+    await ctx.unroute(/\/v1\/creator\/member-wallet(\?|$)/);
+    await p.evaluate(() => { const s = window.__saved105; data.passes = s.passes; data.events = s.events; data.free_txids = s.free; ALL = s.all; render(); });
+    // Settings › Your own wallets, against the real server.
+    await p.evaluate(() => showTab('settings')); await p.waitForTimeout(800);
+    const owl = await p.evaluate(async () => ({ list: document.querySelector('#ownList').textContent, me: (await (await fetch('/v1/tier')).json()).creator_address }));
+    check('settings (105): Your own wallets starts with the creator wallet', owl.list.includes(owl.me) && /creator wallet/.test(owl.list), owl);
+    await p.fill('#ownAdd', 'not a wallet'); await p.click('#ownAddGo'); await p.waitForTimeout(800);
+    const bad105 = await p.textContent('#ownList');
+    await p.fill('#ownAdd', 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je'); await p.click('#ownAddGo'); await p.waitForTimeout(1200);
+    const added = await p.textContent('#ownList');
+    check('settings (105): a wallet on this network can be added; something else is refused', !bad105.includes('not a wallet') && added.includes('qq789twmfl0s') && /added by you/.test(added), { bad105, added });
+    await p.click('#ownList .ownRemove'); await p.waitForTimeout(1200);
+    check('settings (105): and removed again', !(await p.textContent('#ownList')).includes('qq789twmfl0s'));
+    // The chain banner (from /v1/health), and skipping ahead only on the second press.
+    let skips = 0;
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: true, error: 'behind_node_history', behind_since_ms: Date.now() - 9e7, last_read_s_ago: 90000 }) }));
+    await ctx.route(/\/v1\/creator\/skip-ahead(\?|$)/, (r) => { skips++; r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    const ban = await p.evaluate(() => ({ on: !document.querySelector('#chainBanner').classList.contains('hidden'), t: document.querySelector('#chainTitle').textContent, skip: !document.querySelector('#chainSkipBox').classList.contains('hidden') }));
+    check('chain (105): behind the network, the dashboard says so and offers to skip ahead', ban.on && ban.skip && /fell too far behind the network to catch up/.test(ban.t), ban);
+    await p.click('#chainSkip'); await p.waitForTimeout(300);
+    const first = { skips, t: await p.textContent('#chainSkip') };
+    await p.click('#chainSkip'); await p.waitForTimeout(500);
+    check('chain (105): skipping ahead takes two presses', first.skips === 0 && /Press again/.test(first.t) && skips === 1, { first, skips });
+    await ctx.unroute(/\/v1\/health(\?|$)/);
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: true, error: null, behind_since_ms: null, last_read_s_ago: 4000 }) }));
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    const slow = await p.evaluate(() => ({ on: !document.querySelector('#chainBanner').classList.contains('hidden'), t: document.querySelector('#chainTitle').textContent, skip: !document.querySelector('#chainSkipBox').classList.contains('hidden') }));
+    check('chain (105): an hour without a read shows a banner, with no skip button', slow.on && !slow.skip && /hasn't read the chain for 66 minutes/.test(slow.t), slow);
+    await ctx.unroute(/\/v1\/health(\?|$)/); await ctx.unroute(/\/v1\/creator\/skip-ahead(\?|$)/);
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    check('chain (105): no banner on a healthy site', await p.evaluate(() => document.querySelector('#chainBanner').classList.contains('hidden')));
+    const h105 = await p.evaluate(async () => await (await fetch('/v1/health')).json());
+    check('/v1/health (105): has error and behind_since_ms (null when reading fine)', 'error' in h105 && 'behind_since_ms' in h105 && h105.error === null, h105);
+    // The tax download and the partner feed carry payer_kind as a new field; `kind` stays.
+    const feed = await p.evaluate(async () => {
+      const csv = await (await fetch('/v1/creator/payments.csv', { headers: { 'x-kaspass-session': session } })).text();
+      const evs = ALL && ALL.events && ALL.events.length ? ALL.events : data.events, ps = ALL && ALL.passes ? ALL.passes : data.passes;
+      const e = evs.find((x) => x.amount_sompi > 0 && x.payer_kind);
+      const who = e && (ps.find((x) => x.owner_hash === e.owner_hash) || {}).owner_address;
+      const m = who ? await (await fetch('/v1/member?address=' + encodeURIComponent(who))).json() : null;
+      return { head: csv.split('\n')[0], rows: csv.trim().split('\n').length - 1, kinds: evs.map((x) => x.payer_kind), member: m && (m.payments || []).map((x) => [x.kind, x.payer_kind]) };
+    });
+    check('payments (105): the tax download adds payer_kind as its last column; the old columns stay', feed.head === 'txid,time_utc,plan_level_id,plan_name,kind,kas_paid,cad_quoted,credit_cad,payer_kind', feed);
+    if (!feed.kinds.length) console.log('SKIP payments (105): the simulated site has no payments to label');
+    else check('payments (105): every payment has a payer_kind in the dashboard, and in /v1/member next to kind', feed.kinds.every((k) => ['member', 'gift_from_you', 'own_test', 'free_month', 'gift'].includes(k)) && (!feed.member || feed.member.every(([k, pk]) => k && pk)), feed);
+    await p.evaluate(() => showTab('overview'));
+  }
+
   // ---- Stream mode ----
   await p.click('label:has(#streamSw)');
   await p.waitForTimeout(500);
@@ -449,9 +549,9 @@ const leaks = require('./leaks.js');
     try {
       const A = 'kaspatest:qq2u5wd0q4yfh0s4l7gj0xkq7v8m8tfx2ygz6f5yh0lcpp2nxku9wk7xglqe8';
       const T = 'ab12'.repeat(16), H = 'cd34'.repeat(16), now = Date.now();
-      data.events = [{ txid: T, kind: 'monthly', owner_hash: H, amount_sompi: 25617000000, fee_sompi: 0, creator_sompi: 25617000000, time_ms: now - 86400000 }, { txid: 'ef56'.repeat(16), kind: 'monthly', owner_hash: H, amount_sompi: 100000000, fee_sompi: 0, creator_sompi: 100000000, time_ms: now - 3600000 }];
+      data.events = [{ txid: T, kind: 'monthly', owner_hash: H, amount_sompi: 25617000000, fee_sompi: 0, creator_sompi: 25617000000, time_ms: now - 86400000, payer: 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je', payer_kind: 'gift_from_you' }, { txid: 'ef56'.repeat(16), kind: 'monthly', owner_hash: H, amount_sompi: 100000000, fee_sompi: 0, creator_sompi: 100000000, time_ms: now - 3600000 }];
       data.free_txids = { ['ef56'.repeat(16)]: 'promotion' };
-      data.passes = [{ owner_hash: H, owner_address: A, active: true, expiry_ms: now + 9e8, kind: 'monthly', paid_sompi: 25617000000, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: A, note: 'Alex from Telegram', txid: T }];
+      data.passes = [{ owner_hash: H, owner_address: A, active: true, expiry_ms: now + 9e8, kind: 'monthly', paid_sompi: 25617000000, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: A, note: 'Alex from Telegram', txid: T, start_ms: now - 86400000, purchase_txid: T, payer: 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je', payer_kind: 'gift_from_you' }, { owner_hash: 'ef78'.repeat(16), owner_address: null, active: true, expiry_ms: now + 9e8, kind: 'monthly', paid_sompi: 100000000, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: null, txid: 'ef56'.repeat(16), start_ms: now - 3600000, purchase_txid: 'ef56'.repeat(16), payer_kind: 'free_month' }];
       data.totals = { ...data.totals, earned_sompi: 25717000000, active: 1, sales: 2 };
       memberNames[A] = { kas: '888.kas' };
       ALL = null; render();

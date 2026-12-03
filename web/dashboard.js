@@ -756,6 +756,8 @@ async function refresh() {
     loadPromo();
     loadAlerts();
     loadVis();
+    loadOwn();
+    loadChain();
   }
   // A new site with nothing on sale yet: its creator launches the first membership, nothing else.
   if (card.placeholder) {
@@ -1260,6 +1262,41 @@ const kasStat = (s) => (statExact ? kas(s) : Math.round(Number(s) / KAS).toLocal
 $("statExact").checked = statExact;
 $("statExact").onchange = () => { statExact = $("statExact").checked; try { localStorage.setItem("kaspass.statExact", statExact ? "1" : "0"); } catch {} if (data && card) render(); };
 
+// ---- Members and Activity: sorting, dates, the explorer (update 105) --------------------
+// Dates as "Dec 3, 2026", as on the cards since 104.
+const fmtDate = (ms) => new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const explorerTx = (txid) => (netOf() === "mainnet" ? "https://explorer.kaspa.org/txs/" : "https://explorer-tn10.kaspa.org/txs/") + encodeURIComponent(txid);
+// The column and direction each table is sorted by, remembered in this browser. Newest first.
+function sortState(table, def) {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem("kaspass.sort." + table) || "null"); } catch {}
+  return st && st.key && (st.dir === "asc" || st.dir === "desc") ? st : { key: def, dir: "desc" };
+}
+function saveSort(table, st) { try { localStorage.setItem("kaspass.sort." + table, JSON.stringify(st)); } catch {} }
+function cmpBy(fn, a, b, dir) {
+  const x = fn(a), y = fn(b);
+  const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
+  return dir === "asc" ? c : -c;
+}
+// Every header is a button with aria-sort, so the keyboard and screen readers can sort too.
+function sortHead(table, cols, st) {
+  return `<tr class="sorthead">` + cols.map(([key, name, fn]) => {
+    if (!fn) return `<th>${name}</th>`;
+    const on = st.key === key, sort = on ? (st.dir === "asc" ? "ascending" : "descending") : "none";
+    return `<th aria-sort="${sort}"><button class="sortbtn" data-table="${table}" data-key="${key}" title="Sort by ${name}">${name}${on ? (st.dir === "asc" ? " ▲" : " ▼") : ""}</button></th>`;
+  }).join("") + "</tr>";
+}
+function wireSort(table, cols) {
+  document.querySelectorAll(`button.sortbtn[data-table="${table}"]`).forEach((b) => (b.onclick = () => {
+    const st = sortState(table, cols[0][0]);
+    const next = st.key === b.dataset.key ? { key: st.key, dir: st.dir === "desc" ? "asc" : "desc" } : { key: b.dataset.key, dir: "desc" };
+    saveSort(table, next);
+    render();
+    const again = document.querySelector(`button.sortbtn[data-table="${table}"][data-key="${b.dataset.key}"]`);
+    if (again) again.focus();
+  }));
+}
+
 function render() {
   const s = card.settings, v4 = data.v4;
   // Overview: every plan together, in plain tiles. Hidden until the first sale.
@@ -1312,22 +1349,54 @@ function render() {
   // "All plans" on Members (D78, update 99): every plan's members in one list, with a Plan column.
   const memAll = memAllOn() && !!(ALL && ALL.passes);
   const anyV4 = memAll ? ALL.passes.some((p) => p.v4) : !!s.v4;
-  const rows = [...(memAll ? ALL.passes : data.passes)].sort((a, b) => Number(b.active) - Number(a.active) || b.expiry_ms - a.expiry_ms);
-  const bal = (p) => (!anyV4 ? "" : memAll && !p.v4 ? `<td data-l="Prepaid"></td>` : s.v4 || memAll ? `<td data-l="Prepaid">${p.lifetime ? "" : p.balance_sompi > 0 ? `${kas(p.balance_sompi)}${p.balance_sompi >= p.rate_sompi ? ` <span class="pill ok">auto</span>` : ""}` : "none"}</td>` : "");
-  const planTd = (p) => (memAll ? `<td data-l="Plan">${escHtml(p.plan || "")}</td>` : "");
   const nameOf = (a) => { const n = a && memberNames[a]; return n ? [n.k, n.kas].filter(Boolean) : []; };
   const whoHtml = (a, fallback) => {
     if (!a) return fallback;
     const names = nameOf(a);
     return (names.length ? names.map((x) => `<span class="name">${escHtml(x)}</span>`).join(" ") + "<br>" : "") + `<span class="mono ${names.length ? "muted small" : ""}">${short(a)}</span>`;
   };
-  $("members").innerHTML = `<tr><th>Member</th>${memAll ? "<th>Plan</th>" : ""}<th>Your note</th><th>Kind</th><th>Status</th><th>Paid</th>${anyV4 ? "<th>Prepaid</th>" : ""}<th>Bought by</th></tr>` + (rows.length ? rows.map((p, i) => {
+  // Update 105: who paid, from the transaction's inputs (the server's `payer` and `payer_kind`).
+  const free = { promotion: "Free month (promotion)", invite: "Free month (invite link)" };
+  const freeLabel = (txid) => free[(data.free_txids || {})[txid]] || free.promotion;
+  const ownKas = (k) => k === "gift_from_you" || k === "own_test" || k === "gift";
+  const inFilter = (f, k) => f === "all" || (f === "member" && k === "member") || (f === "given" && (k === "gift_from_you" || k === "gift")) || (f === "free" && k === "free_month") || (f === "own" && k === "own_test");
+  const dateHtml = (ms) => (ms ? `<span class="kp-priv">${escHtml(fmtDate(ms))}</span>` : `<span class="muted small">Not known</span>`);
+  const txBtn = (txid) => (txid ? `<button class="ghost txview" data-tx="${escHtml(txid)}" aria-label="Open this transaction in the Kaspa explorer" style="padding:4px 10px;font-size:13px">View</button>` : "");
+  const bal = (p) => (!anyV4 ? "" : memAll && !p.v4 ? `<td data-l="Prepaid renewals"></td>` : s.v4 || memAll ? `<td data-l="Prepaid renewals">${p.lifetime ? "" : p.balance_sompi > 0 ? `${kas(p.balance_sompi)}${p.balance_sompi >= p.rate_sompi ? ` <span class="pill ok">auto</span>` : ""}` : "none"}</td>` : "");
+  const planTd = (p) => (memAll ? `<td data-l="Plan">${escHtml(p.plan || "")}</td>` : "");
+  const paidBy = (p) => {
+    const k = p.payer_kind || "member", a = p.payer || p.bought_by;
+    const wallet = a && a !== p.owner_address ? `<br>${whoHtml(a, "")}` : "";
+    if (k === "free_month" || p.bought_by_keeper) return freeLabel(p.purchase_txid);
+    if (k === "own_test") return `Your own test buy${wallet}`;
+    if (k === "gift_from_you" || k === "gift") return `Given by you${wallet}`;
+    if (!a) return `Paid by member<br><span class="muted small">Wallet not known</span>`;
+    return a === p.owner_address ? "Paid by member<br><span class=\"muted small\">The member</span>" : `Paid by member${wallet}`;
+  };
+  const memCols = [
+    ["member", "Member", (p) => p.owner_address || p.owner_hash],
+    ...(memAll ? [["plan", "Plan", (p) => p.plan || ""]] : []),
+    ["note", "Your note", (p) => p.note || ""],
+    ["kind", "Kind", (p) => p.kind],
+    ["start", "Started", (p) => p.start_ms || 0],
+    ["end", "Ends", (p) => (p.lifetime ? Infinity : p.expiry_ms)],
+    ["status", "Status", (p) => (p.active ? 1 : 0) * 1e15 + (p.lifetime ? 9e14 : p.expiry_ms - chainNow())],
+    ["paid", "Paid", (p) => p.paid_sompi],
+    ...(anyV4 ? [["prepaid", "Prepaid renewals", (p) => p.balance_sompi || 0]] : []),
+    ["payer", "Paid by", (p) => p.payer_kind || ""],
+    ["tx", "Transaction", null],
+  ];
+  const memF = $("memFilter").value || "all";
+  const memSort = sortState("members", "start");
+  const memSortFn = (memCols.find((c) => c[0] === memSort.key) || memCols.find((c) => c[0] === "start"))[2];
+  const rows = [...(memAll ? ALL.passes : data.passes)].filter((p) => inFilter(memF, p.payer_kind || "member")).sort((a, b) => cmpBy(memSortFn, a, b, memSort.dir));
+  $("members").innerHTML = sortHead("members", memCols, memSort) + (rows.length ? rows.map((p) => {
     const left = p.expiry_ms - chainNow();
     const status = p.lifetime ? "Never expires" : left > 0 ? `${timeLeft(left)} left` : "Expired";
-    const who = whoHtml(p.owner_address, `<span class="muted small" title="This site hasn't seen this member's wallet yet. It fills in when they sign in here.">Wallet not seen yet</span><br><span class="mono muted small">${p.owner_hash.slice(0, 10)}…</span>`);
-    const by = p.bought_by_keeper ? "Your fees wallet (free month)" : !p.bought_by ? `<span class="muted small">Not known</span>` : p.bought_by === p.owner_address ? "The member" : whoHtml(p.bought_by, "");
-    return `<tr><td>${who}</td>${planTd(p)}<td data-l="Your note"><input class="mnote" data-owner="${escHtml(p.owner_hash)}" maxlength="120" placeholder="Add a note" value="${escHtml(p.note || "")}" aria-label="Your note on this member" style="min-width:140px"></td><td data-l="Kind">${escHtml(p.kind)}</td><td data-l="Status"><span class="pill ${p.active ? "ok" : "no"}">${p.lifetime ? status : `<span class="kp-priv">${status}</span>`}</span></td><td data-l="Paid">${kas(p.paid_sompi)}</td>${bal(p)}<td data-l="Bought by">${by}</td></tr>`;
-  }).join("") : `<tr><td colspan="8" class="muted">No members yet. Share your page to get your first one. <button class="ghost" id="copyPage2" style="padding:4px 10px;font-size:13px">Copy my page link</button></td></tr>`);
+    const who = p.owner_address ? whoHtml(p.owner_address, "") : `<span class="muted small" title="This site hasn't seen this member's wallet yet. It fills in when they sign in here.">Wallet not seen yet</span><br><span class="mono muted small">${escHtml(p.owner_hash.slice(0, 10))}…</span><br><button class="ghost whois" data-owner="${escHtml(p.owner_hash)}" style="padding:2px 8px;font-size:12px">Who is this?</button><span class="whobox hidden" data-owner="${escHtml(p.owner_hash)}"><input class="mono whoaddr" aria-label="Paste this member's wallet address" placeholder="Paste their wallet address" style="min-width:180px"> <button class="ghost whogo" style="padding:2px 8px;font-size:12px">Check</button><span class="small whomsg" role="status"></span></span>`;
+    const ends = p.lifetime ? "Lifetime" : dateHtml(p.expiry_ms);
+    return `<tr><td>${who}</td>${planTd(p)}<td data-l="Your note"><input class="mnote" data-owner="${escHtml(p.owner_hash)}" maxlength="120" placeholder="Add a note" value="${escHtml(p.note || "")}" aria-label="Your note on this member" style="min-width:140px"></td><td data-l="Kind">${escHtml(p.kind)}</td><td data-l="Started" class="nowrap">${dateHtml(p.start_ms)}</td><td data-l="Ends" class="nowrap">${ends}</td><td data-l="Status"><span class="pill ${p.active ? "ok" : "no"}">${p.lifetime ? status : `<span class="kp-priv">${status}</span>`}</span></td><td data-l="Paid">${kas(p.paid_sompi)}${ownKas(p.payer_kind) ? `<br><span class="muted small">your own KAS, not income</span>` : ""}</td>${bal(p)}<td data-l="Paid by">${paidBy(p)}</td><td data-l="Transaction">${txBtn(p.purchase_txid)}</td></tr>`;
+  }).join("") : `<tr><td colspan="${memCols.length}" class="muted">${memF !== "all" && (memAll ? ALL.passes : data.passes).length ? "None of your members match this filter." : `No members yet. Share your page to get your first one. <button class="ghost" id="copyPage2" style="padding:4px 10px;font-size:13px">Copy my page link</button>`}</td></tr>`);
   // Its own id: the Overview's button is #copyPage (101, WK100 S12).
   if ($("copyPage2")) $("copyPage2").onclick = () => navigator.clipboard.writeText(location.origin + "/").then(() => { $("copyPage2").textContent = "Copied"; setTimeout(() => { if ($("copyPage2")) $("copyPage2").textContent = "Copy my page link"; }, 1500); }).catch(() => {});
   document.querySelectorAll("#members .mnote").forEach((inp) => {
@@ -1344,24 +1413,65 @@ function render() {
     inp.addEventListener("change", save);
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
   });
+  // "Who is this?": the creator pastes a wallet; the server keeps it only if it holds this pass.
+  document.querySelectorAll("#members .whois").forEach((b) => (b.onclick = () => { const box = b.nextElementSibling; box.classList.remove("hidden"); b.classList.add("hidden"); box.querySelector("input").focus(); }));
+  document.querySelectorAll("#members .whobox").forEach((box) => {
+    const go = async () => {
+      const msg = box.querySelector(".whomsg"), addr = box.querySelector("input").value.trim();
+      if (!addr) { msg.textContent = " Paste an address first."; return; }
+      msg.textContent = " Checking…";
+      try {
+        const r = await fetch("/v1/creator/member-wallet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, owner_hash: box.dataset.owner, address: addr }) });
+        if (!r.ok) throw new Error(await r.text());
+        const j = await r.json();
+        for (const p of [...data.passes, ...((ALL && ALL.passes) || [])]) if (p.owner_hash === box.dataset.owner) p.owner_address = j.owner_address;
+        render();
+      } catch (e) { msg.textContent = " " + String(e.message || e); }
+    };
+    box.querySelector(".whogo").onclick = go;
+    box.querySelector("input").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  });
 
   const label = { monthly: "Sale", lifetime: "Lifetime sale", term: "Commitment sale", trial: "Free trial", self_trial: "Free trial", renew: "Renewal", autorenew: "Auto-renewal", upgrade: "Upgrade to lifetime", transfer: "Resale royalty" };
-  const when = (e) => (e.time_ms ? new Date(e.time_ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
-  // Free months paid by the fees wallet show as what they are, not as a 1 KAS sale.
-  const free = { promotion: "Free month (promotion)", invite: "Free month (invite link)" };
-  const what = (e) => free[(data.free_txids || {})[e.txid]] || label[e.kind] || escHtml(e.kind);
+  const sale = (k) => k === "monthly" || k === "lifetime" || k === "term";
+  // Free months paid by the fees wallet show as what they are, not as a 1 KAS sale; payments from
+  // your own wallets as gifts or test buys, never as sales (update 105).
+  const what = (e) => {
+    const k = e.payer_kind || "member";
+    if ((data.free_txids || {})[e.txid] || (k === "free_month" && sale(e.kind))) return freeLabel(e.txid);
+    if (k === "gift_from_you" || k === "gift") return sale(e.kind) ? "Gift from you" : `${label[e.kind] || escHtml(e.kind)}, paid by you`;
+    if (k === "own_test") return sale(e.kind) ? "Your own test buy" : `${label[e.kind] || escHtml(e.kind)}, your own test`;
+    return label[e.kind] || escHtml(e.kind);
+  };
+  const actPayer = (e) => (e.payer ? whoHtml(e.payer, "") : `<span class="muted small">Not known</span>`);
   // On a phone each payment is two lines (UI88 L12, update 99): "Nov 17 · Sale, Supporter" over
   // "120.77 KAS paid, 118.36 KAS to you". The classes carry that layout; the labels stay for computers.
-  const row = (e, plan) => `<tr><td data-l="Date" class="nowrap a-date">${escHtml(when(e))}</td><td class="a-what">${what(e)}${plan ? `<span class="a-plan muted small"> ${escHtml(plan)}</span>` : ""}</td><td data-l="Paid" class="a-paid">${kas(e.amount_sompi)}</td><td data-l="To you" class="a-you">${kas(e.creator_sompi)}</td><td data-l="KasPass fee" class="a-fee">${e.fee_sompi ? kas(e.fee_sompi) : "none"}</td></tr>`;
+  const row = (e, plan, full) => `<tr><td data-l="Date" class="nowrap a-date"><span class="kp-priv">${escHtml(e.time_ms ? fmtDate(e.time_ms) : "")}</span></td><td class="a-what">${what(e)}${plan ? `<span class="a-plan muted small"> ${escHtml(plan)}</span>` : ""}</td><td data-l="Paid" class="a-paid">${kas(e.amount_sompi)}</td><td data-l="To you" class="a-you">${kas(e.creator_sompi)}${ownKas(e.payer_kind) ? ` <span class="muted small">your own KAS, not income</span>` : ""}</td><td data-l="KasPass fee" class="a-fee">${e.fee_sompi ? kas(e.fee_sompi) : "none"}</td>${full ? `<td data-l="Paid by" class="a-by">${actPayer(e)}</td><td data-l="Transaction" class="a-tx">${txBtn(e.txid)}</td>` : ""}</tr>`;
   const head = "<tr><th>Date</th><th>What</th><th>Paid</th><th>To you</th><th>KasPass fee</th></tr>";
-  const ev = [...data.events].sort((a, b) => (a.time_ms || 0) - (b.time_ms || 0)).reverse().slice(0, 50);
-  const evMem = memAll ? [...ALL.events].reverse().slice(0, 50) : ev;
-  $("activity").innerHTML = head + (evMem.length ? evMem.map((e) => row(e, memAll ? e.plan : "")).join("") : `<tr><td colspan="5" class="muted">No payments yet.</td></tr>`);
+  const actCols = [
+    ["date", "Date", (e) => e.time_ms || 0],
+    ["what", "What", (e) => what(e).replace(/<[^>]+>/g, "")],
+    ["paid", "Paid", (e) => e.amount_sompi],
+    ["you", "To you", (e) => e.creator_sompi],
+    ["fee", "KasPass fee", (e) => e.fee_sompi || 0],
+    ["payer", "Paid by", (e) => e.payer || ""],
+    ["tx", "Transaction", null],
+  ];
+  const actF = $("actFilter").value || "all";
+  const actSort = sortState("activity", "date");
+  const actSortFn = (actCols.find((c) => c[0] === actSort.key) || actCols[0])[2];
+  const evSrc = memAll ? ALL.events : data.events;
+  const evMem = evSrc.filter((e) => inFilter(actF, e.payer_kind || "member")).sort((a, b) => cmpBy(actSortFn, a, b, actSort.dir)).slice(0, 200);
+  $("activity").innerHTML = sortHead("activity", actCols, actSort) + (evMem.length ? evMem.map((e) => row(e, memAll ? e.plan : "", true)).join("") : `<tr><td colspan="${actCols.length}" class="muted">${actF !== "all" && evSrc.length ? "No payments match this filter." : "No payments yet."}</td></tr>`);
   // The overview shows the latest few, from every plan.
+  const ev = [...data.events].sort((a, b) => (a.time_ms || 0) - (b.time_ms || 0)).reverse();
   const evAll = ALL ? [...ALL.events].reverse().slice(0, 5) : ev.slice(0, 5);
-  $("recent").innerHTML = head + (evAll.length ? evAll.map((e) => row(e, ALL ? e.plan : "")).join("") : `<tr><td colspan="5" class="muted">No payments yet.</td></tr>`);
+  $("recent").innerHTML = head + (evAll.length ? evAll.map((e) => row(e, ALL ? e.plan : "", false)).join("") : `<tr><td colspan="5" class="muted">No payments yet.</td></tr>`);
   $("recent").classList.add("stack", "acts");
   $("activity").classList.add("acts");
+  document.querySelectorAll("#members .txview, #activity .txview").forEach((b) => (b.onclick = () => window.open(explorerTx(b.dataset.tx), "_blank", "noopener")));
+  wireSort("members", memCols);
+  wireSort("activity", actCols);
 
   renderFixed(lane);
   $("tierInfo").innerHTML = `
@@ -2580,6 +2690,79 @@ $("prEndGo").onclick = async () => {
 
 // ---- Alerts: a direct message when someone gets a pass ------------------------
 let AL = null;
+// ---- Your own wallets (update 105) -----------------------------------------------------------
+async function loadOwn() {
+  try {
+    const r = await fetch("/v1/creator/own-wallets?session=" + encodeURIComponent(session));
+    if (!r.ok) return;
+    renderOwn(await r.json());
+  } catch {}
+}
+function renderOwn(j) {
+  const li = (a, what, removable) => `<li style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0"><span class="mono kp-priv">${escHtml(a)}</span><span class="muted small">${what}</span>${removable ? `<button class="ghost ownRemove" data-addr="${escHtml(a)}" style="padding:2px 10px;font-size:12px">Remove</button>` : ""}</li>`;
+  $("ownList").innerHTML = (j.creator ? li(j.creator, "your creator wallet, always counted", false) : "") + (j.backup ? li(j.backup, "your backup wallet, always counted", false) : "") + (j.added || []).map((a) => li(a, "added by you", true)).join("");
+  document.querySelectorAll("#ownList .ownRemove").forEach((b) => (b.onclick = () => saveOwn("remove", b.dataset.addr)));
+}
+async function saveOwn(action, addr) {
+  say("ownMsg", action === "add" ? "Checking…" : "Removing…");
+  try {
+    const r = await fetch("/v1/creator/own-wallets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, action, address: addr }) });
+    if (!r.ok) throw new Error(await r.text());
+    renderOwn(await r.json());
+    if (action === "add") $("ownAdd").value = "";
+    say("ownMsg", action === "add" ? "Added. Its payments now show as yours." : "Removed.");
+    refresh();
+  } catch (e) { plainSay("ownMsg", e); }
+}
+$("ownAddGo").onclick = () => saveOwn("add", $("ownAdd").value.trim());
+$("ownAdd").addEventListener("keydown", (e) => { if (e.key === "Enter") saveOwn("add", $("ownAdd").value.trim()); });
+$("memFilter").onchange = () => render();
+$("actFilter").onchange = () => render();
+
+// ---- The chain reader's trouble (update 105) ----------------------------------------------------
+// From /v1/health: behind the node's history (only skipping ahead helps), or no read for an hour.
+let chainTimer = null;
+async function loadChain() {
+  if (!chainTimer) chainTimer = setInterval(() => { if (document.visibilityState === "visible" && session) loadChain(); }, 60000);
+  let h = null;
+  try { const r = await fetch("/v1/health?x=" + Date.now()); if (r.ok) h = await r.json(); } catch {}
+  renderChain(h);
+}
+function renderChain(h) {
+  const behind = !!(h && h.error === "behind_node_history");
+  const idleMin = h ? Math.floor(Number(h.last_read_s_ago || 0) / 60) : 0;
+  const slow = !!(h && !behind && idleMin >= 60);
+  show("chainBanner", behind || slow);
+  show("chainSkipBox", behind);
+  if (behind) {
+    $("chainTitle").textContent = "This site fell too far behind the network to catch up.";
+    $("chainText").textContent = "The node no longer keeps the block where this site stopped reading, so it can't catch up by itself. New members and payments won't show here until it reads again.";
+  } else if (slow) {
+    $("chainTitle").textContent = `This site hasn't read the chain for ${idleMin >= 120 ? Math.floor(idleMin / 60) + " hours" : idleMin + " minutes"}.`;
+    $("chainText").textContent = "It keeps trying other nodes by itself. New members may not show here until it does. Nothing needs doing yet.";
+  }
+}
+let skipArmed = 0;
+$("chainSkip").onclick = async () => {
+  // Two presses: the first arms it for 15 seconds.
+  if (Date.now() - skipArmed > 15000) {
+    skipArmed = Date.now();
+    $("chainSkip").textContent = "Press again to skip ahead";
+    say("chainSkipMsg", " Payments in the gap won't show.");
+    setTimeout(() => { if (Date.now() - skipArmed >= 15000) { $("chainSkip").textContent = "Skip ahead"; say("chainSkipMsg", ""); } }, 15100);
+    return;
+  }
+  skipArmed = 0;
+  $("chainSkip").textContent = "Skip ahead";
+  say("chainSkipMsg", " Skipping ahead…");
+  try {
+    const r = await fetch("/v1/creator/skip-ahead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session }) });
+    if (!r.ok) throw new Error(await r.text());
+    say("chainSkipMsg", " Done. The site reads from the network's oldest kept block now; this can take a minute.");
+    setTimeout(loadChain, 20000);
+  } catch (e) { plainSay("chainSkipMsg", e); }
+};
+
 async function loadAlerts() {
   try {
     const r = await fetch("/v1/creator/alerts?session=" + encodeURIComponent(session));

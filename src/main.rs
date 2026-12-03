@@ -69,9 +69,11 @@ struct Cli {
     /// Folder for keys/ and state.json
     #[arg(long, default_value = ".")]
     home: PathBuf,
-    /// Connect to this wRPC node instead of the public resolver (e.g. ws://127.0.0.1:17210)
-    #[arg(long)]
-    node: Option<String>,
+    /// Connect to this wRPC node instead of the public resolver (e.g. ws://127.0.0.1:17210).
+    /// Give several (repeat it, or separate them with commas) and the site moves to the next one
+    /// after a few failed reads in a row (update 105).
+    #[arg(long, value_delimiter = ',')]
+    node: Vec<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -637,6 +639,11 @@ struct Sim {
     /// Transactions that sit in a block but never took effect (a competing spend won). Only tests
     /// put anything here; the block reader skips them, as it does on a live node.
     rejected: std::collections::HashSet<TransactionId>,
+    /// Tests only: a saved spot below this block is out of the node's history ("cannot find
+    /// header"), like a pruned node; the pruning point is this block.
+    prune_below: usize,
+    /// Tests only: this many next reads fail as if the node link dropped.
+    drop_reads: std::sync::atomic::AtomicU32,
 }
 
 enum Chain {
@@ -735,6 +742,30 @@ fn check_network(n: &str) -> Result<()> {
 }
 
 impl Chain {
+    fn is_live(&self) -> bool {
+        matches!(self, Chain::Live(_))
+    }
+
+    /// The node's address ("" in the simulator).
+    fn url(&self) -> String {
+        match self {
+            Chain::Live(c) => c.url().unwrap_or_default(),
+            Chain::Sim(_) => String::new(),
+        }
+    }
+
+    /// The oldest block the node still keeps (its pruning point): where a site that fell out of
+    /// the node's history can start again, skipping as little as possible.
+    async fn pruning_point(&self) -> Result<Hash> {
+        match self {
+            Chain::Live(c) => {
+                use kaspa_rpc_core::api::rpc::RpcApi;
+                Ok(c.get_block_dag_info().await?.pruning_point_hash)
+            }
+            Chain::Sim(s) => Ok(sim_cursor(s.prune_below)),
+        }
+    }
+
     async fn connect(node: Option<String>) -> Result<Self> {
         Self::connect_to(node, "testnet-10").await
     }
@@ -932,6 +963,13 @@ impl Chain {
                 Ok((txs, Some(last), caught_up))
             }
             Chain::Sim(s) => {
+                if s.drop_reads.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                    s.drop_reads.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    bail!("WebSocket is not connected (simulated)");
+                }
+                if cursor.map(sim_index).unwrap_or(0) < s.prune_below {
+                    bail!("cannot find header {}", cursor.unwrap_or_default());
+                }
                 let from = cursor.map(sim_index).unwrap_or(0).min(s.blocks.len());
                 let txs = s.blocks[from..]
                     .iter()
@@ -2672,7 +2710,7 @@ async fn simulate() -> Result<()> {
     for (i, w) in [&cx.creator, &cx.alice, &cx.bob].into_iter().enumerate() {
         utxos.insert(TransactionOutpoint::new(Hash::from_bytes([i as u8 + 1; 32]), 0), UtxoEntry::new(1_000 * SOMPI, w.spk.clone(), 0, false, None));
     }
-    let mut chain = Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default() });
+    let mut chain = Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default() });
     let mut st = State::default();
     let adv = |c: &mut Chain, mins: i64| {
         if let Chain::Sim(s) = c {
@@ -3035,7 +3073,7 @@ async fn run_serve(cli: &Cli, card: &Path, port: u16, fee_address: Option<String
         (None, None) => bail!("a new site needs --network (mainnet or testnet-10) and --creator"),
     };
     check_network(&net)?;
-    let chain = Chain::connect_to(cli.node.clone(), &net).await?;
+    let chain = Chain::connect_to(cli.node.first().cloned(), &net).await?;
     // Every setting from the environment, said once at start (test-only ones are ignored on mainnet).
     let mut set: Vec<String> = std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with("KASPASS_")).collect();
     set.sort();
@@ -3143,7 +3181,25 @@ async fn run_serve(cli: &Cli, card: &Path, port: u16, fee_address: Option<String
         None => println!("Discord is off (put bot_token and client_secret in discord.json to turn it on)."),
     }
     prices::start(cli.home.clone(), false);
-    api::serve(setups, chain, port, members, bot, discord, club, cli.home.clone(), api::SecondNode { chain: second, net: net.clone(), url: opts.cross_check.clone(), main_url }).await
+    api::serve(setups, chain, port, members, bot, discord, club, cli.home.clone(), api::SecondNode { chain: second, net: net.clone(), url: opts.cross_check.clone(), main_url, nodes: cli.node.clone() }).await
+}
+
+/// The main node to move to after failed reads (update 105): the next `--node` in the list, or
+/// another public node than `current` when no list was given.
+pub(crate) async fn connect_other(nodes: &[String], net: &str, current: &str) -> Result<Chain> {
+    if let Some(next) = api::next_node(nodes, current) {
+        return Chain::connect_to(Some(next), net).await;
+    }
+    for _ in 0..6 {
+        let c = Chain::connect_to(None, net).await?;
+        if c.url() != current {
+            return Ok(c);
+        }
+        if let Chain::Live(c) = c {
+            let _ = c.disconnect().await;
+        }
+    }
+    bail!("the public node list kept giving the same node")
 }
 
 /// A second node for confirming passes: the one given, or a public node other than the main one.
@@ -3215,7 +3271,7 @@ async fn main() -> Result<()> {
     if let Cmd::Name { address, label } = &cli.cmd {
         return op_name(&cx, address, &label.join(" "));
     }
-    let chain = Chain::connect(cli.node.clone()).await?;
+    let chain = Chain::connect(cli.node.first().cloned()).await?;
     match cli.cmd {
         Cmd::Scan { card } => {
             let card = read_card(&card)?;

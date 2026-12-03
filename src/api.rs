@@ -25,6 +25,9 @@ mod examples;
 mod guide;
 mod badges;
 mod cardspec;
+mod payers;
+pub(crate) mod chainwatch;
+pub use chainwatch::next_node;
 
 use anyhow::Result;
 use std::sync::Mutex;
@@ -235,6 +238,14 @@ fn watchdog() {
                 warned = false;
                 continue;
             }
+            // Behind the node's history isn't a hang: a restart would only repeat it (update 105).
+            if !chainwatch::watchdog_may_restart() {
+                if !warned {
+                    eprintln!("watchdog: no chain read for {} s because the site fell behind the node's history; not restarting (the creator can skip ahead from the dashboard)", idle / 1000);
+                    warned = true;
+                }
+                continue;
+            }
             if std::env::var("INVOCATION_ID").is_ok() {
                 eprintln!("watchdog: no successful chain read for {} s; restarting the site", idle / 1000);
                 std::process::exit(1);
@@ -274,6 +285,8 @@ pub struct SecondNode {
     pub url: Option<String>,
     /// The main node's address, which the second node must differ from.
     pub main_url: String,
+    /// The `--node` list, to move the main node along after failed reads (update 105).
+    pub nodes: Vec<String>,
 }
 
 /// Second-node check status for /v1/health: "on", "off", or "waiting" (no second node answering).
@@ -340,6 +353,9 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     }
     members::backfill(&state);
     tokio::spawn(alerts::run(state.clone()));
+    if state.chain.lock().await.is_live() {
+        tokio::spawn(payers::run(state.clone()));
+    }
     tokio::spawn(promo::settle_claims(state.clone()));
     tokio::spawn(record_watch(state.clone()));
     if let Some(d) = state.discord.clone() {
@@ -419,9 +435,29 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     }
     // Try the second node right away at startup (then at most once a minute).
     let mut last_try = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(61)).unwrap_or_else(std::time::Instant::now);
+    let reader_state = state.clone();
+    let mut current_node = second.main_url.clone();
+    let nodes = second.nodes.clone();
     tokio::spawn(async move {
         let mut pages = PageCache::default();
         loop {
+            // The creator approved skipping ahead (update 105): only the plans that are behind move.
+            if let Some(to) = chainwatch::take_skip() {
+                let behind = chainwatch::behind_levels();
+                for ((ix, _, _), cursor) in scanners.iter_mut().zip(cursors.iter_mut()) {
+                    if behind.contains(&ix.card.covenant_id) {
+                        eprintln!("chain: plan {} skips ahead from {} to {to}", short_id(&ix.card.covenant_id), cursor.map(|c| c.to_string()).unwrap_or_default());
+                        *cursor = Some(to);
+                    }
+                }
+                pages.clear();
+            }
+            let idle = wall_ms() - LAST_PROGRESS.load(std::sync::atomic::Ordering::Relaxed);
+            if chainwatch::warn_due(idle) {
+                eprintln!("chain: no read for {} minutes; telling the creator", idle / 60_000);
+                chainwatch::warn_creator(&reader_state, idle).await;
+            }
+            let mut switch = false;
             for ((ix, cache, snap), cursor) in scanners.iter_mut().zip(cursors.iter_mut()) {
                 let res: Result<()> = async {
                     // One page at a time, so purchases never wait behind a long catch-up, and at most
@@ -501,11 +537,38 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
                     if let (Some(p), Some(c)) = (cache.as_deref(), *cursor) {
                         ix.save_cache(p, c)?;
                     }
+                    chainwatch::read_ok(&ix.card.covenant_id);
                     Ok(())
                 }
                 .await;
                 if let Err(e) = res {
-                    eprintln!("indexer {}: {e} (retrying)", short_id(&ix.card.covenant_id));
+                    let msg = format!("{e:#}");
+                    match chainwatch::read_failed(&ix.card.covenant_id, &msg, wall_ms()) {
+                        chainwatch::Next::Retry => eprintln!("indexer {}: {e} (retrying)", short_id(&ix.card.covenant_id)),
+                        chainwatch::Next::Switch => {
+                            eprintln!("indexer {}: {e} (several failed reads in a row; moving to another node)", short_id(&ix.card.covenant_id));
+                            switch = true;
+                        }
+                        chainwatch::Next::SayBehind => eprintln!(
+                            "chain: plan {} fell too far behind the network to catch up: the node no longer has its saved spot ({msg}). Nothing is restarted for this; the creator can skip ahead from the dashboard (payments in the gap won't show). Saying this once.",
+                            short_id(&ix.card.covenant_id)
+                        ),
+                        chainwatch::Next::Quiet => {}
+                    }
+                }
+            }
+            if switch && reader_state.chain.lock().await.is_live() {
+                match crate::connect_other(&nodes, &second.net, &current_node).await {
+                    Ok(c) => {
+                        let url = c.url();
+                        let old = std::mem::replace(&mut *reader_state.chain.lock().await, c);
+                        if let crate::Chain::Live(o) = old {
+                            let _ = o.disconnect().await;
+                        }
+                        eprintln!("chain: moved from {current_node} to {url}");
+                        current_node = url;
+                    }
+                    Err(e) => eprintln!("chain: couldn't move to another node ({e:#}); trying again"),
                 }
             }
             pages.clear();
@@ -588,6 +651,9 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
         .route("/v1/creator/invites/cancel", post(promo::invites_cancel))
         .route("/v1/creator/invites/return", post(promo::invites_return))
         .route("/v1/creator/member-note", post(members::creator_note))
+        .route("/v1/creator/member-wallet", post(payers::creator_who))
+        .route("/v1/creator/own-wallets", get(payers::creator_get).post(payers::creator_set))
+        .route("/v1/creator/skip-ahead", post(chainwatch::creator_skip))
         .route("/v1/creator/alerts", get(alerts::creator_get).post(alerts::creator_set))
         .route("/v1/creator/alerts/test", post(alerts::creator_test))
         .route("/v1/creator/visibility", get(home::visibility_get).post(home::visibility_set))
@@ -701,6 +767,10 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
         "network": s.card.network,
         "second_node_check": *CROSS_CHECK.lock().unwrap_or_else(|e| e.into_inner()),
         "empty": s.card.placeholder,
+        // Update 105: why reads fail, if they do ("behind_node_history" or "node_not_answering"),
+        // and since when (ms).
+        "error": chainwatch::health().0,
+        "behind_since_ms": chainwatch::health().1,
     }))
 }
 
@@ -1118,6 +1188,7 @@ async fn member(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<C
     // Past payments into each plan by this wallet, oldest first.
     let mut payments: Vec<(i64, serde_json::Value)> = Vec::new();
     let promos: HashMap<String, promo::Claim> = promo::read_claims(&s.home).unwrap_or_default().into_iter().map(|c| (c.txid.clone(), c)).collect();
+    let ctx = payers::Ctx::new(&s);
     for (i, l) in s.levels.iter().enumerate() {
         let name = level_name(&s.home, &s.levels, i);
         let snap = l.snap.read().await;
@@ -1138,6 +1209,8 @@ async fn member(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<C
                 "txid": e.txid,
                 "level": l.card.covenant_id,
                 "level_name": name,
+                // Update 105: who paid (member, gift_from_you, own_test, free_month or gift).
+                "payer_kind": ctx.kind(e),
                 // A promotion's free pass: which campaign, and its line.
                 // An invite link's own code stays private: it shows as "invite".
                 "promo": promos.get(&e.txid).map(|c| serde_json::json!({ "campaign": if c.campaign.starts_with("invite:") { "invite" } else { c.campaign.as_str() }, "label": c.label })),
@@ -2725,6 +2798,7 @@ async fn creator_payments_csv(State(s): State<AppState>, Query(q): Query<Payment
     let notes = crate::prices::payments_log(&s.home);
     let paid = crate::prices::paid_log(&s.home);
     let prices = crate::prices::level_prices(&s.home);
+    let ctx = payers::Ctx::new(&s);
     let mut rows: Vec<(i64, String)> = Vec::new();
     for (i, l) in s.levels.iter().enumerate() {
         if !is_v5(&l.card) {
@@ -2767,13 +2841,15 @@ async fn creator_payments_csv(State(s): State<AppState>, Query(q): Query<Payment
                 format!("{:.8}", e.amount_sompi as f64 / crate::SOMPI as f64),
                 money(cad),
                 money(credit),
+                // Update 105, a new last column: who paid (`kind` above never changes).
+                ctx.kind(e).to_string(),
             ]
             .join(",");
             rows.push((e.time_ms, line));
         }
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut body = String::from("txid,time_utc,plan_level_id,plan_name,kind,kas_paid,cad_quoted,credit_cad\n");
+    let mut body = String::from("txid,time_utc,plan_level_id,plan_name,kind,kas_paid,cad_quoted,credit_cad,payer_kind\n");
     for (_, l) in rows {
         body.push_str(&l);
         body.push('\n');
@@ -4191,6 +4267,11 @@ async fn creator_overview(State(s): State<AppState>, Query(lq): Query<LevelQ>, Q
         }
         _ => serde_json::Value::Null,
     };
+    // Who paid and what that makes each payment (update 105).
+    let ctx = payers::Ctx::new(&s);
+    let mut member_rows = members::enrich(&s, &snap.passes);
+    payers::add_to_passes(&ctx, &mut member_rows, &snap.events);
+    let event_rows = payers::events_json(&ctx, &snap.events);
     Ok(Json(serde_json::json!({
         "v4": v4,
         "name": tier_name(&s.home, &s.card.covenant_id),
@@ -4204,8 +4285,8 @@ async fn creator_overview(State(s): State<AppState>, Query(lq): Query<LevelQ>, Q
         "card": s.card,
         "sale": sale,
         "lanes": snap.lanes,
-        "passes": members::enrich(&s, &snap.passes),
-        "events": snap.events,
+        "passes": member_rows,
+        "events": event_rows,
         "free_txids": promo::free_txids(&s.home),
         "now_ms": snap.updated_ms,
         "totals": {
@@ -4300,6 +4381,8 @@ async fn creator_prepare(State(s): State<AppState>, Query(lq): Query<LevelQ>, Js
         "trial" | "gift" => {
             let (to, label) = resolve_recipient(&s, req.to.as_deref().unwrap_or_default()).await?;
             named = label;
+            // Give a membership remembers who it was given to (update 105), for the creator only.
+            members::remember(&s.home, to.trim());
             if lane.lane.remaining == 0 {
                 return Err((StatusCode::CONFLICT, "sold out: every pass for this membership has been sold".into()));
             }

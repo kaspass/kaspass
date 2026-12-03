@@ -200,6 +200,6 @@ mod tests {
         }
         assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
         assert!(section("currency-display").contains("official Kaspa mark"));
-        assert!(GUIDE_MD.contains("Updated for update 104."));
+        assert!(GUIDE_MD.contains("Updated for update 105."));
     }
 }

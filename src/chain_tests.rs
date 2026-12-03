@@ -18,7 +18,7 @@ fn sim_world(tag: &str) -> (Ctx, Chain) {
     for (i, w) in [&cx.creator, &cx.alice, &cx.bob].into_iter().enumerate() {
         utxos.insert(TransactionOutpoint::new(Hash::from_bytes([i as u8 + 1; 32]), 0), UtxoEntry::new(1_000 * SOMPI, w.spk.clone(), 0, false, None));
     }
-    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default() }))
+    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default() }))
 }
 
 /// A block the node hands out, holding a transaction that was never accepted (the coin set does
@@ -270,4 +270,49 @@ fn reader_handles_an_off_chain_cursor_and_a_wrong_answer() {
     // the cursor doesn't move past a purchase it couldn't read.
     let t3 = tx_paying(3, false);
     assert!(pick_accepted(chain_hash(0), &[a], &[(a, vec![t3.id()])], false, &in_bulk, &bodies).is_err());
+}
+
+/// Update 105 (the testnet outage of Dec 1 to 3, 2026): a saved spot the node no longer has is
+/// named once, the watchdog leaves the site alone, the creator's skip ahead lands on the node's
+/// pruning point and reading goes on from there; a node that drops every read is left after a
+/// few tries.
+#[tokio::test]
+async fn reader_names_a_pruned_spot_and_moves_off_a_dead_node() {
+    use crate::api::chainwatch::{self, Next};
+    let (_cx, mut chain) = sim_world("pruned");
+    if let Chain::Sim(s) = &mut chain {
+        s.prune_below = 3;
+    }
+    let lv = "pruned-level";
+    let saved = Some(sim_cursor(1));
+    let e = chain.blocks_page(saved).await.unwrap_err().to_string();
+    assert!(e.contains("cannot find header"), "{e}");
+    assert_eq!(chainwatch::read_failed(lv, &e, 1), Next::SayBehind);
+    for t in 2..50 {
+        let e = chain.blocks_page(saved).await.unwrap_err().to_string();
+        assert_eq!(chainwatch::read_failed(lv, &e, t), Next::Quiet, "said once, not every 5 s");
+    }
+    assert!(!chainwatch::watchdog_may_restart(), "no restart loop");
+    assert_eq!(chainwatch::error_of(lv), Some(chainwatch::BEHIND));
+    let to = chain.pruning_point().await.unwrap();
+    assert_eq!(to, sim_cursor(3));
+    assert!(chain.blocks_page(Some(to)).await.is_ok(), "reading goes on from the pruning point");
+    chainwatch::read_ok(lv);
+    assert!(!chainwatch::behind_levels().contains(&lv.to_string()));
+
+    let lv = "dead-node-level";
+    if let Chain::Sim(s) = &chain {
+        s.drop_reads.store(100, std::sync::atomic::Ordering::Relaxed);
+    }
+    let mut switched = 0;
+    for t in 0..9 {
+        let e = chain.blocks_page(Some(to)).await.unwrap_err().to_string();
+        if chainwatch::read_failed(lv, &e, t) == Next::Switch {
+            switched += 1;
+        }
+    }
+    assert_eq!(switched, 3, "moves to another node every {} failed reads", chainwatch::FAILS_BEFORE_SWITCH);
+    assert_eq!(chainwatch::error_of(lv), Some(chainwatch::NO_NODE));
+    assert!(!chainwatch::behind_levels().contains(&lv.to_string()), "a dead link is still the watchdog's last resort, not the stuck state");
+    chainwatch::read_ok(lv);
 }

@@ -72,6 +72,11 @@ pub struct Event {
     /// When its block was mined (ms; 0 when not known, for events read before this was kept).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub time_ms: i64,
+    /// Who paid, as the change output suggests (update 105): the first plain output after the
+    /// payment. The dashboard prefers the payer read from the transaction's inputs
+    /// (`api/payers.rs`) once it has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<String>,
 }
 
 fn is_zero(x: &i64) -> bool {
@@ -627,6 +632,7 @@ impl Indexer {
                             creator_sompi: amount - fee,
                             voucher: signed,
                             time_ms: self.block_time,
+                            payer: if amount > 0 { self.payer_of(tx, j, amount as i64) } else { None },
                         };
                         if !self.events.iter().any(|e| e.txid == ev.txid && e.kind == ev.kind && e.owner_hash == ev.owner_hash) {
                             self.events.push(ev);

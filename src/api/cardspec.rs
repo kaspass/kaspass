@@ -204,8 +204,8 @@ mod tests {
 
     /// Kaspa Vision's server checks every value of version 1 before their homepage uses it, and
     /// their install stops if one fails (their reply 95, section 2). The same 12 rules, here, so a
-    /// change on our side that would trip their check fails our tests first. `dates.zone` may also
-    /// be null here (a date saved before update 104); told to Kaspa Vision in our reply 106.
+    /// change on our side that would trip their check fails our tests first. `dates.zone` and
+    /// `dates.tz_min` may be null (KasTax reply 96; update 105).
     #[test]
     fn card_spec_passes_kaspa_visions_check() {
         let home = std::env::temp_dir().join(format!("kp-cardspec-kt-{}", std::process::id()));
@@ -263,9 +263,21 @@ mod tests {
         assert_eq!(keys(b), sorted(&["words", "name", "others"]));
         assert!(b["words"].as_str().unwrap().chars().count() <= 40 && b["name"].as_str().unwrap().chars().count() <= 60 && b["name"].as_str().unwrap().matches("{plan}").count() == 1);
         assert!(["outline", "fill"].contains(&b["others"].as_str().unwrap()));
-        // 12.
-        assert!(v["dates"]["zone"].as_str().is_some_and(|z| crate::prices::clean_zone(Some(z)).is_some()));
-        assert!((-840..=840).contains(&v["dates"]["tz_min"].as_i64().unwrap()) && v["dates"]["format"] == "MMM d, yyyy");
+        // 12. `zone` and `tz_min` may each be null, as Kaspa Vision's check allows since their
+        // reply 96 (update 105): a site with no early price and no promotion has no zone yet.
+        let rule12 = |v: &serde_json::Value| {
+            let d = &v["dates"];
+            assert!(d["zone"].is_null() || d["zone"].as_str().is_some_and(|z| crate::prices::clean_zone(Some(z)).is_some()), "dates.zone: {d}");
+            assert!(d["tz_min"].is_null() || d["tz_min"].as_i64().is_some_and(|m| (-840..=840).contains(&m)), "dates.tz_min: {d}");
+            assert_eq!(d["format"], "MMM d, yyyy");
+        };
+        rule12(&v);
+        let bare = std::env::temp_dir().join(format!("kp-cardspec-kt-bare-{}", std::process::id()));
+        std::fs::create_dir_all(&bare).unwrap();
+        let none = card_spec("kaspa-vision", "plan", &bare).unwrap();
+        assert!(none["dates"]["zone"].is_null() && none["dates"]["tz_min"].is_null());
+        rule12(&none);
+        let _ = std::fs::remove_dir_all(&bare);
     }
 
     #[test]
