@@ -200,6 +200,20 @@ mod tests {
         }
         assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
         assert!(section("currency-display").contains("official Kaspa mark"));
-        assert!(GUIDE_MD.contains("Updated for update 105."));
+        assert!(GUIDE_MD.contains("Updated for update 106."));
+    }
+
+    /// Update 106: the guide names the daily counts' endpoint and every field (they're public API
+    /// for partners), says what's kept and what isn't, and where the creator sees and shares them.
+    #[test]
+    fn guide_describes_daily_counts() {
+        let partner = section("partner-sites");
+        assert!(partner.contains("`GET /v1/counts?days=30`"), "#partner-sites doesn't name /v1/counts");
+        for f in super::super::counts::EVENTS.iter().chain(["version", "tz_min", "zone", "read_ms", "counting_since", "events", "days", "date"].iter()) {
+            assert!(partner.contains(&format!("`{f}`")), "#partner-sites doesn't list `{f}`");
+        }
+        assert!(section("safety").contains("No cookies, no wallets, no addresses"));
+        assert!(section("tab-overview").contains("Visitors, last 30 days") && section("tab-overview").contains("approximate"));
+        assert!(section("tab-settings").contains("Share your daily visitor counts"));
     }
 }

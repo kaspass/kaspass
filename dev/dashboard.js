@@ -4,7 +4,8 @@
 // Give a membership's Plan choice and period names (95), the update 97 dashboard fixes, update 98's badges and Plans tab on a phone,
 // update 99's badge previews, early-price date, "All plans" on Members, skip link and phone layouts,
 // update 101's Get started guide, locked-in list and second press before creating a plan, and
-// update 105's Members and Activity (who paid, filter, dates, sorting), Your own wallets and the chain banner.
+// update 105's Members and Activity (who paid, filter, dates, sorting), Your own wallets and the chain banner,
+// and update 106's anonymous daily counts and the Members and Activity redesign (plain headers, columns that fit).
 // Run by dev/check.sh against the local simulated site, after dev/pages.js.
 //
 // Signing in: a stand-in for Kaspire signs the sign-in message with the simulator's creator test
@@ -434,12 +435,13 @@ const leaks = require('./leaks.js');
   // ---- Update 105: Members and Activity tell your gifts from sales; the chain banner ----
   {
     await p.evaluate(() => showTab('members')); await p.waitForTimeout(800);
-    const heads = await p.evaluate(() => [...document.querySelectorAll('#members th')].map((t) => ({ t: t.textContent.replace(/[▲▼]/g, '').trim(), sort: t.getAttribute('aria-sort'), btn: !!t.querySelector('button.sortbtn') })));
-    check('members (105): every sortable header is a button with aria-sort; newest first by Started', heads.filter((h) => h.btn).length >= 8 && heads.every((h) => !h.btn || h.sort) && heads.some((h) => h.t === 'Started' && h.sort === 'descending'), heads);
+    await p.evaluate(() => localStorage.removeItem('kaspass.sort.members'));
+    const heads = await p.evaluate(() => { render(); return [...document.querySelectorAll('#members th')].map((t) => ({ t: t.textContent.replace(/[▴▾▲▼]/g, '').trim(), sort: t.getAttribute('aria-sort'), btn: !!t.querySelector('button.sortbtn') })); });
+    check('members (105): every sortable header is a button with aria-sort; newest first by Started', heads.filter((h) => h.btn).length >= 4 && heads.every((h) => !h.btn || h.sort) && heads.some((h) => h.t === 'Started' && h.sort === 'descending'), heads);
     const fx105 = await p.evaluate(() => {
       const now = Date.now(), d = 86400000, hx = (c) => c.repeat(64 / c.length);
       const ME = 'kaspatest:qq789twmfl0sntu57ry56llf9gux5lnse79pmpv3vwrtkff4c7cmzy2gvg8je';
-      const P = (h, kind, start, extra) => ({ owner_hash: hx(h), owner_address: null, active: true, expiry_ms: now + 20 * d, kind: 'monthly', paid_sompi: 100e8, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: null, txid: hx('9' + h + '0'), purchase_txid: hx('8' + h + '0'), start_ms: now - start * d, payer_kind: kind, payer: null, ...extra });
+      const P = (h, kind, start, extra) => ({ owner_hash: hx(h), owner_address: null, active: true, expiry_ms: chainNow() + 20 * d, kind: 'monthly', paid_sompi: 100e8, balance_sompi: 0, rate_sompi: 1, lifetime: false, bought_by: null, txid: hx('9' + h + '0'), purchase_txid: hx('8' + h + '0'), start_ms: now - start * d, payer_kind: kind, payer: null, ...extra });
       window.__saved105 = { passes: data.passes, events: data.events, free: data.free_txids, all: ALL };
       data.passes = [P('a1', 'gift_from_you', 5, { payer: ME }), P('b2', 'member', 1, { payer: ME.replace('qq789', 'qq788') }), P('c3', 'own_test', 3, { payer: ME, owner_address: ME, lifetime: true }), P('d4', 'free_month', 2)];
       data.free_txids = { [hx('8d40')]: 'promotion' };
@@ -450,14 +452,54 @@ const leaks = require('./leaks.js');
         { txid: hx('8d40'), kind: 'monthly', owner_hash: hx('d4'), amount_sompi: 1e8, fee_sompi: 0, creator_sompi: 1e8, time_ms: now - 2 * d, payer_kind: 'free_month' },
       ];
       ALL = null; MEM_ALL = false; render();
-      const rows = [...document.querySelectorAll('#members tr:has(td .mnote)')].map((r) => ({ by: r.querySelector('td[data-l="Paid by"]').textContent, start: r.querySelector('td[data-l="Started"]').textContent, ends: r.querySelector('td[data-l="Ends"]').textContent }));
-      const heads = [...document.querySelectorAll('#members th')].map((t) => t.textContent.replace(/[▲▼]/g, '').trim());
+      const rows = [...document.querySelectorAll('#members tr:has(td .mnote)')].map((r) => { const st = r.querySelector('td[data-l="Started"]'); return { by: r.querySelector('td[data-l="Paid by"]').textContent, start: st.firstElementChild.textContent, ends: st.querySelector('.sub').textContent, paid: r.querySelector('td[data-l="Paid"]').textContent }; });
+      const heads = [...document.querySelectorAll('#members th')].map((t) => t.textContent.replace(/[▴▾▲▼]/g, '').trim());
       return { rows, heads };
     });
-    check('members (105): "Prepaid" is now "Prepaid renewals"; Started, Ends and Paid by columns', ['Prepaid renewals', 'Started', 'Ends', 'Paid by', 'Transaction'].every((w) => fx105.heads.includes(w)) && !fx105.heads.includes('Prepaid'), fx105.heads);
+    check('members (106): five columns with one plan: Member, Paid by, Started, Paid and the explorer', JSON.stringify(fx105.heads) === JSON.stringify(['Member', 'Paid by', 'Started', 'Paid', 'Explorer']), fx105.heads);
+    check('members (106): gifts and test buys say "your own KAS" under what was paid', fx105.rows.filter((r) => /your own KAS/.test(r.paid)).length === 2, fx105.rows);
     const by = fx105.rows.map((r) => r.by);
     check('members (105): the labels from who paid: Paid by member, Free month (promotion), Your own test buy, Given by you, newest first', /^Paid by member/.test(by[0]) && /^Free month \(promotion\)/.test(by[1]) && /^Your own test buy/.test(by[2]) && /^Given by you/.test(by[3]), fx105);
-    check('members (105): start and end dates as "Dec 3, 2026", "Lifetime" for a lifetime pass', fx105.rows.every((r) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(r.start)) && fx105.rows.some((r) => r.ends === 'Lifetime') && fx105.rows.some((r) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(r.ends)), fx105.rows);
+    check('members (105): start and end dates as "Dec 3, 2026", "Lifetime" for a lifetime pass', fx105.rows.every((r) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(r.start)) && fx105.rows.some((r) => r.ends === 'Lifetime') && fx105.rows.some((r) => /^to [A-Z][a-z]{2} \d{1,2}, \d{4} · \d+ \w+ left$/.test(r.ends)), fx105.rows);
+    // ---- Update 106: the redesign (the owner, Dec 3): plain headers, columns that fit, a small explorer icon.
+    const look = await p.evaluate(() => {
+      const plain = (b) => { const c = getComputedStyle(b); return { bw: c.borderTopWidth, bg: c.backgroundColor, sh: c.boxShadow, r: c.borderTopLeftRadius, pad: c.paddingLeft, minh: c.minHeight }; };
+      const hs = [...document.querySelectorAll('#members button.sortbtn, #activity button.sortbtn')].map(plain);
+      const tx = document.querySelector('#members .txview');
+      const who = document.querySelector('#members .whois');
+      return { hs, tx: tx && { tag: tx.tagName, href: tx.getAttribute('href'), title: tx.getAttribute('title'), label: tx.getAttribute('aria-label'), icon: !!tx.querySelector('svg'), text: tx.textContent.trim(), ...plain(tx) }, who: who && { cls: who.className, ...plain(who) } };
+    });
+    check('members and activity (106): no header has a border, background, glow, rounding or padding', look.hs.length >= 8 && look.hs.every((h) => h.bw === '0px' && h.bg === 'rgba(0, 0, 0, 0)' && h.sh === 'none' && h.r === '0px' && h.pad === '0px'), look.hs.slice(0, 3));
+    check('members (106): the explorer is a small icon button: no words, no address on hover, a label for screen readers', look.tx && look.tx.tag === 'BUTTON' && !look.tx.href && !look.tx.title && /explorer/i.test(look.tx.label || '') && look.tx.icon && !look.tx.text && look.tx.sh === 'none', look.tx);
+    check('members (106): "Who is this?" is a small text link, not a pill', look.who && /linkish/.test(look.who.cls) && look.who.sh === 'none' && look.who.bg === 'rgba(0, 0, 0, 0)' && look.who.bw === '0px', look.who);
+    const stale = await p.evaluate(() => { localStorage.setItem('kaspass.sort.members', JSON.stringify({ key: 'status', dir: 'asc' })); render(); const th = document.querySelector('#members button.sortbtn[data-key="start"]').parentElement.getAttribute('aria-sort'); localStorage.removeItem('kaspass.sort.members'); render(); return th; });
+    check('members (106): a sort remembered on a column that went away falls back to Started, newest first', stale === 'descending', stale);
+    // All plans: a Plan column, the creator's name dropped from plan names when every plan has it.
+    const fits = async (w) => {
+      await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(250);
+      return p.evaluate(() => ['members', 'activity'].map((id) => {
+        const t = document.getElementById(id), wrap = t.closest('.tablewrap'), panel = t.closest('.panel');
+        const pr = panel.getBoundingClientRect(), tr = t.getBoundingClientRect();
+        return { id, cols: t.querySelectorAll('tr.sorthead th').length, right: Math.round(tr.right), panelRight: Math.round(pr.right), scroll: wrap.scrollWidth - wrap.clientWidth };
+      }));
+    };
+    const allFx = await p.evaluate(() => {
+      window.__saved106 = { name: data.creator_name, levels: data.levels, mem: MEM_ALL };
+      data.creator_name = 'Test Creator';
+      if (!data.levels || data.levels.length < 2) data.levels = [{ name: 'a' }, { name: 'b' }];
+      ALL = { passes: data.passes.map((x, i) => ({ ...x, plan: i % 2 ? 'Test Creator, 1 year' : 'Test Creator, 1 month', v4: true })), events: data.events.map((e, i) => ({ ...e, plan: i % 2 ? 'Test Creator, 1 year' : 'Test Creator, 1 month' })), totals: data.totals };
+      MEM_ALL = true; render();
+      const heads = [...document.querySelectorAll('#members tr.sorthead th')].map((t) => t.textContent.replace(/[▴▾]/g, '').trim());
+      const plans = [...document.querySelectorAll('#members td[data-l="Plan"]')].map((t) => t.textContent);
+      return { heads, plans };
+    });
+    check('members (106): six columns with All plans, the Plan column second', JSON.stringify(allFx.heads) === JSON.stringify(['Member', 'Plan', 'Paid by', 'Started', 'Paid', 'Explorer']), allFx.heads);
+    check('members (106): plan names without the creator\'s name in front when every plan has it', allFx.plans.length && allFx.plans.every((t) => /^1 (month|year)/.test(t)), allFx.plans);
+    const at1280 = await fits(1280), at1366 = await fits(1366);
+    if (SHOTS) { await p.setViewportSize({ width: 1280, height: 900 }); await p.screenshot({ path: `${SHOTS}/members-106-1280.png`, fullPage: true }); await p.setViewportSize({ width: 1366, height: 900 }); }
+    check('members and activity (106): the tables fit inside their panels at 1280 px (nothing cut off, no sideways scroll)', at1280.every((x) => x.right <= x.panelRight && x.scroll <= 1) && at1280[1].cols === 6, at1280);
+    check('members and activity (106): and at 1366 px', at1366.every((x) => x.right <= x.panelRight && x.scroll <= 1), at1366);
+    await p.evaluate(() => { const s = window.__saved106; data.creator_name = s.name; data.levels = s.levels; MEM_ALL = s.mem; ALL = null; render(); });
     const filt = async (sel, v, table) => { await p.selectOption(sel, v); await p.waitForTimeout(150); return p.evaluate((t) => [...document.querySelectorAll(`#${t} tr`)].slice(1).map((r) => r.textContent), table); };
     const given = await filt('#memFilter', 'given', 'members'), own = await filt('#memFilter', 'own', 'members'), freeM = await filt('#memFilter', 'free', 'members');
     check('members (105): the filter shows only what it names', given.length === 1 && /Given by you/.test(given[0]) && own.length === 1 && /Your own test buy/.test(own[0]) && freeM.length === 1 && /Free month/.test(freeM[0]), { given, own, freeM });
@@ -527,6 +569,66 @@ const leaks = require('./leaks.js');
     check('payments (105): the tax download adds payer_kind as its last column; the old columns stay', feed.head === 'txid,time_utc,plan_level_id,plan_name,kind,kas_paid,cad_quoted,credit_cad,payer_kind', feed);
     if (!feed.kinds.length) console.log('SKIP payments (105): the simulated site has no payments to label');
     else check('payments (105): every payment has a payer_kind in the dashboard, and in /v1/member next to kind', feed.kinds.every((k) => ['member', 'gift_from_you', 'own_test', 'free_month', 'gift'].includes(k)) && (!feed.member || feed.member.every(([k, pk]) => k && pk)), feed);
+    await p.evaluate(() => showTab('overview'));
+  }
+
+  // ---- Update 106: anonymous daily counts --------------------------------------------------
+  {
+    const counts = () => p.evaluate(async () => (await (await fetch('/v1/creator/counts?days=30', { headers: { 'x-kaspass-session': session } })).json()));
+    const today = (c) => (c.days && c.days.length ? c.days[c.days.length - 1] : {});
+    const pub0 = await p.evaluate(async () => (await fetch('/v1/counts')).status);
+    check('counts (106): GET /v1/counts is off by default (404)', pub0 === 404, pub0);
+    const bad = await p.evaluate(async () => [(await fetch('/v1/count', { method: 'POST', body: JSON.stringify({ event: 'wallet_address' }) })).status, (await fetch('/v1/count', { method: 'POST', body: 'x'.repeat(500) })).status]);
+    check('counts (106): only the eight event names are taken', bad[0] === 400 && bad[1] >= 400, bad);
+    const cross = await ctx.request.post(S + '/v1/count', { headers: { origin: 'https://other.example', 'content-type': 'text/plain' }, data: JSON.stringify({ event: 'page_opens' }) });
+    check('counts (106): a beacon from another website is refused', cross.status() === 403, cross.status());
+    // The membership page reports page opens, plan presses, sign-ins and payments by beacon.
+    const c0 = await counts();
+    const m = await ctx.newPage();
+    const beacons = [];
+    m.on('request', (r) => { if (r.url().endsWith('/v1/count')) { try { beacons.push(JSON.parse(r.postData() || '{}').event); } catch {} } });
+    await m.goto(S + '/'); await m.waitForTimeout(2500);
+    check('counts (106): opening the membership page sends one "page_opens" beacon, and nothing else about the visitor', beacons.filter((e) => e === 'page_opens').length === 1 && beacons.length === 1, beacons);
+    const choose = m.locator('#levelsBox button:visible').first();
+    if (await choose.count()) { await choose.click(); await m.waitForTimeout(800); }
+    check('counts (106): pressing a plan\'s button sends "plan_presses"', beacons.includes('plan_presses'), beacons);
+    if (await m.isVisible('#signin')) { await m.click('#signin'); await m.waitForTimeout(4000); }
+    check('counts (106): signing in sends "signins"', beacons.includes('signins'), beacons);
+    if (await m.isVisible('#payGo')) {
+      await m.click('#payGo'); await m.waitForTimeout(5000);
+      check('counts (106): a payment that fails sends "pay_started" then "pay_failed"', beacons.includes('pay_started') && beacons.includes('pay_failed') && !beacons.includes('pay_finished'), beacons);
+      await m.evaluate(() => { const r = window.kaspire.request; window.kaspire.request = async (a) => { if (a.method === 'signPskt') throw Object.assign(new Error('Cancelled.'), { code: 4001 }); return r(a); }; });
+      if (await m.isEnabled('#payGo')) { await m.click('#payGo'); await m.waitForTimeout(5000); }
+      check('counts (106): one cancelled in Kaspire sends "pay_cancelled"', beacons.includes('pay_cancelled'), beacons);
+    } else console.log('SKIP counts (106): no pay button for the simulated creator on its own page (already a member); payment beacons not checked here');
+    await m.close();
+    const c1 = await counts();
+    check('counts (106): the page open shows in the creator\'s counts', (today(c1).page_opens || 0) >= (today(c0).page_opens || 0) + 1 && (today(c1).signins || 0) >= (today(c0).signins || 0) + 1, [today(c0), today(c1)]);
+    // One visitor counts once a day per event (an in-memory set of hashes; nothing saved about them).
+    const dd = await p.evaluate(async () => {
+      const send = (ip) => fetch('/v1/count', { method: 'POST', headers: { 'x-forwarded-for': ip }, body: JSON.stringify({ event: 'return_arrivals' }) });
+      const get = async () => { const j = await (await fetch('/v1/creator/counts?days=1', { headers: { 'x-kaspass-session': session } })).json(); return j.days[j.days.length - 1].return_arrivals; };
+      const a = await get(); await send('203.0.113.7'); await send('203.0.113.7'); await send('203.0.113.8'); const b = await get();
+      return { a, b };
+    });
+    check('counts (106): the same visitor twice counts once; another visitor counts too', dd.b - dd.a === 2, dd);
+    // The Overview's table, the CSV, and the Settings switch.
+    await p.evaluate(async () => { showTab('overview'); await loadCounts(); }); await p.waitForTimeout(400);
+    const ov = await p.evaluate(() => ({ on: !document.querySelector('#countsPanel').classList.contains('hidden'), steps: [...document.querySelectorAll('#countsFunnel tr')].slice(1).map((r) => r.firstElementChild.textContent), lead: document.querySelector('#countsLead').textContent, days: document.querySelectorAll('#countsT tr').length - 1 }));
+    check('counts (106): Overview shows the last 30 days in five steps, says the numbers are approximate, and a day-by-day table', ov.on && ov.steps.join('|') === 'Opened your page|Pressed a plan|Signed in|Started paying|Finished paying' && /Approximate/.test(ov.lead) && ov.days >= 1, ov);
+    const csv = await p.evaluate(async () => (await (await fetch('/v1/creator/counts.csv', { headers: { 'x-kaspass-session': session } })).text()));
+    check('counts (106): the CSV has a date column and one column per event', csv.split('\n')[0] === 'date,page_opens,return_arrivals,plan_presses,signins,pay_started,pay_finished,pay_failed,pay_cancelled' && /^\d{4}-\d{2}-\d{2},\d+/m.test(csv), csv.slice(0, 200));
+    await p.evaluate(() => showTab('settings')); await p.waitForTimeout(500);
+    const words = await p.textContent('#countsPubPanel');
+    check('counts (106): the Settings switch says exactly what becomes public, and starts off', /no wallets, no addresses, nothing about any visitor/.test(words) && !(await p.isChecked('#countsPub')), words.slice(0, 200));
+    await p.click('label:has(#countsPub)'); await p.waitForTimeout(800);
+    const pub = await p.evaluate(async () => { const r = await fetch('/v1/counts?days=7'); return { status: r.status, text: await r.text() }; });
+    let pj = {}; try { pj = JSON.parse(pub.text); } catch {}
+    const row = (pj.days || [])[(pj.days || []).length - 1] || {};
+    check('counts (106): turned on, /v1/counts answers in the agreed shape (version, tz_min, zone, read_ms, counting_since, events, one row per day)', pub.status === 200 && JSON.stringify(Object.keys(pj)) === JSON.stringify(['version', 'tz_min', 'zone', 'read_ms', 'counting_since', 'events', 'days']) && pj.version === 1 && typeof pj.tz_min === 'number' && JSON.stringify(Object.keys(row)) === JSON.stringify(['date', 'page_opens', 'return_arrivals', 'plan_presses', 'signins', 'pay_started', 'pay_finished', 'pay_failed', 'pay_cancelled']), pub.text.slice(0, 400));
+    check('counts (106): nothing about a visitor in it', !/203\.0\.113|kaspa(test)?:/.test(pub.text), pub.text.slice(0, 200));
+    await p.click('label:has(#countsPub)'); await p.waitForTimeout(800);
+    check('counts (106): turned off again, it is a 404 again', (await p.evaluate(async () => (await fetch('/v1/counts')).status)) === 404);
     await p.evaluate(() => showTab('overview'));
   }
 

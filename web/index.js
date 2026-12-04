@@ -103,6 +103,15 @@ const lw = (many) => (many ? site.level_word.many : site.level_word.one);
 function applyLevelWord() { document.querySelectorAll(".lw1").forEach((el) => (el.textContent = lw())); }
 const withLevel = (u, lv) => (lv ? u + (u.includes("?") ? "&" : "?") + "level=" + encodeURIComponent(lv) : u);
 const L = (u) => withLevel(u, LEVEL);
+// Anonymous daily counts (update 106): one small beacon per event, nothing about the visitor (no
+// cookie, no wallet, no address kept; the server counts each visitor once a day per event). Not
+// on the example creators' pages or inside the dashboard's preview.
+const COUNTING = !location.pathname.startsWith("/demo") && window.top === window.self;
+function count(event) {
+  if (!COUNTING) return;
+  try { navigator.sendBeacon("/v1/count", JSON.stringify({ event })); } catch {}
+}
+count("page_opens");
 const levelOf = (id) => levels.find((l) => l.level === id);
 // The creator's word for what members hold ("membership", "pass", "subscription").
 let PW = { one: "membership", many: "memberships" };
@@ -396,6 +405,7 @@ $("signin").onclick = async () => {
     if (!res.ok) throw new Error(await res.text());
     const out = await res.json();
     session = out.session;
+    count("signins");
     kaspireNow = address;
     setAddress(address);
     walletNote();
@@ -1209,8 +1219,12 @@ async function runPaid({ url, body, statusId, errId, buttons, done, level, doneS
   // The pay box's button says what's happening, since it's where the person is looking.
   const stage = (t) => buttons.forEach((b) => { if (b.id === "payGo") b.textContent = t; });
   let finished = false;
+  // Counted: purchases, trials, renewals and upgrades (not withdrawals, deposits or closing).
+  const counted = /\/v1\/(buy|trial)\/prepare/.test(url) || ["renew", "upgrade"].includes(body && body.action);
+  let sentOk = false;
   try {
     if (!address || !session) throw new Error("Sign in with Kaspire first.");
+    if (counted) count("pay_started");
     const kaspire = await detectKaspire();
     await ensureSigningWallet(kaspire);
     busy(statusId, "Getting your payment ready…", "This takes a few seconds.");
@@ -1262,6 +1276,7 @@ async function runPaid({ url, body, statusId, errId, buttons, done, level, doneS
     const sub = await fetch("/v1/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ quote, psktTransactionJson: signedJson }) });
     if (!sub.ok) throw new Error(await sub.text());
     const { txid } = await sub.json();
+    if (counted) { count("pay_finished"); sentOk = true; }
     if (PAY && buttons.some((b) => b.id === "payGo")) SENT[PAY] = { at: Date.now(), txid };
     busy(statusId, "Sent. Waiting for the network to confirm…", `Keep this page open until it's done. Transaction ${txid.slice(0, 12)}…`);
     stage("Sent, confirming…");
@@ -1293,6 +1308,7 @@ async function runPaid({ url, body, statusId, errId, buttons, done, level, doneS
     inView($(statusId));
   } catch (e) {
     say(statusId, "");
+    if (counted && address && session && !sentOk) count(e.code === 4001 ? "pay_cancelled" : "pay_failed");
     if (e.code === 4001) say(errId, "Cancelled in Kaspire. Nothing was sent.");
     else oops(errId, e);
     inView($(errId));
@@ -1641,7 +1657,7 @@ $("wClose").onclick = () => { try { localStorage.setItem("kaspass.welcome", "hid
 
 // Sent here from a partner site the server allows (`serve --allow-return`): remember where to go
 // back to (for this tab, so it survives signing in), and offer the way back once access is active.
-let RETURN = null, RETURN_ALLOWED = [];
+let RETURN = null, RETURN_ALLOWED = [], RETURN_COUNTED = false;
 function pickReturn(allowed) {
   RETURN_ALLOWED = allowed;
   let u = null;
@@ -1652,6 +1668,8 @@ function pickReturn(allowed) {
   if (url.protocol !== "https:" || !allowed.includes(url.origin.toLowerCase())) return;
   RETURN = url.href;
   document.documentElement.classList.add("from-partner");
+  // Counted once per arrival: only when this page's own link carried the partner's ?return=.
+  try { if (new URLSearchParams(location.search).get("return") && !RETURN_COUNTED) { RETURN_COUNTED = true; count("return_arrivals"); } } catch {}
   try { sessionStorage.setItem("kaspass.return", RETURN); } catch {}
   document.querySelectorAll(".rh").forEach((e) => (e.textContent = url.host));
   $("returnHost").textContent = url.host;
@@ -2157,7 +2175,7 @@ function v5Card(d, l) {
   const o = l.offer || {};
   const lp = d.querySelector(".lp");
   d.querySelector(".ln .yours")?.remove();
-  const btn = (label, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = () => openPay(l.level); d.append(b); return b; };
+  const btn = (label, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { count("plan_presses"); openPay(l.level); }; d.append(b); return b; };
   const also = kindsOf(l).filter((k) => k.kind !== "monthly").map((k) => `${k.label.toLowerCase()} ${money(l.price.currency, k.amount)}${k.kind === "term" ? ` for ${k.periods} ${unitOf(l.period_ms)}s` : ""}`);
   if (also.length && (!q || !["own", "renew"].includes(q.action))) lp.insertAdjacentHTML("afterend", `<div class="also">Also: ${escH(also.join(" · "))}</div>`);
   const promo = PROMO && PROMO.level === l.level && (!q || !["own", "renew"].includes(q.action)) ? promoBlock(d, l) : null;

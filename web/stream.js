@@ -83,7 +83,7 @@
     // dashboard figures and counts
     ".stats .v", ".fact .v", ".vault .amt", ".vault dd", "#navMembers", "#navVault", "#byPlanKey .n", "#byPlanBar",
     // people and groups (S3, S6, S13)
-    ".invname", "#members .name", "#notesList .who", "#notesList .reach", "#notesList .msgtext", "#notesList .muted",
+    ".invname", "#members .name", "#activity .name", "#notesList .who", "#notesList .reach", "#notesList .msgtext", "#notesList .muted",
     "#tgLinks td:first-child", "#tgLinks td:last-child", "#dcLinks td:first-child", "#dcLinks td:last-child",
     "#tgStatus b", "#dcStatus b", "#tgPill", "#dcPill",
     // promotion claims: which NFTs counted (S18)

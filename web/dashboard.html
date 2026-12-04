@@ -8,7 +8,7 @@
 <title>Creator dashboard · KasPass</title>
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <script src="/assets/dash-theme-boot.js?v=1"></script>
-<script src="/assets/stream.js?v=2"></script>
+<script src="/assets/stream.js?v=3"></script>
 <style>
 /* ==========================================================================
    KasPass creator dashboard, redesign prototype.
@@ -113,13 +113,35 @@ h2 { font: 600 20px/1.25 var(--font-head); letter-spacing: -0.01em; }
 :where(button:active:not(:disabled)) { transform: translateY(1px); }
 :where(button:disabled) { opacity: .45; cursor: default; }
 button.ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
-/* Update 105: sortable column headers (each is a button, with aria-sort on its cell). */
-button.sortbtn { background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: inherit; color: inherit; cursor: pointer; text-align: left; }
+/* Sortable column headers (105): each is a button with aria-sort on its cell. Update 106: they
+   look like plain column titles. Everything the global button style sets is undone here (105
+   reset the background and border but kept the glow, which drew every title as a pill). */
+button.sortbtn { display: inline; background: none; border: 0; border-radius: 0; box-shadow: none; filter: none; transform: none; padding: 0; margin: 0; min-height: 0; gap: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; white-space: nowrap; }
+button.sortbtn:hover:not(:disabled) { filter: none; color: var(--text); }
+button.sortbtn:active:not(:disabled) { transform: none; }
 button.sortbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.sortbtn .arr { font-size: 11px; }
+/* Update 106: Members and Activity fit their panel (fixed layout, set widths, text wraps). */
+table.mt { table-layout: fixed; }
+table.mt th { font-weight: 500; white-space: normal; }
+table.mt th[aria-sort="ascending"], table.mt th[aria-sort="descending"] { color: var(--text); }
+table.mt td { overflow-wrap: anywhere; vertical-align: top; }
+table.mt td .mono { white-space: normal; word-break: break-all; }
+table.mt tr.off td { color: var(--muted); }
+table.mt .ended { color: var(--muted); }
+table.mt td.m-tx, table.mt th.m-txh { text-align: right; padding-left: 0; }
+table.mt input.mnote { display: block; width: 100%; min-height: 0; margin-top: 2px; padding: 1px 0; border: 0; border-bottom: 1px dashed transparent; border-radius: 0; background: none; color: var(--muted); font-size: 13px; }
+table.mt input.mnote:hover, table.mt input.mnote:focus { border-bottom-color: var(--line-strong); color: var(--text); outline: none; }
+table.mt .whorow { margin-top: 2px; }
+table.mt .whobox input { min-height: 34px; padding: 4px 8px; font-size: 13px; margin: 4px 0; }
+button.linkish.whois { font-size: 12.5px; font-weight: 500; }
+button.txview { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 0; padding: 0; background: none; border: 0; border-radius: 8px; box-shadow: none; color: var(--muted); }
+button.txview:hover:not(:disabled) { color: var(--text); background: var(--raise); filter: none; }
+button.txview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.ghost:hover:not(:disabled) { border-color: var(--accent-dim); background: var(--raise); filter: none; }
 button.sm { min-height: 34px; padding: 0 13px; font-size: 13.5px; }
 button.big { min-height: 50px; padding: 0 24px; font-size: 16px; }
-button.linkish { background: none; border: 0; color: var(--link); padding: 0; min-height: 0; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+button.linkish { background: none; border: 0; box-shadow: none; color: var(--link); padding: 0; min-height: 0; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 /* The line under a button that says whether the wallet will be asked. */
 .approves { display: flex; gap: 7px; align-items: flex-start; color: var(--muted); font-size: 13px; margin-top: 10px; }
@@ -510,6 +532,9 @@ details.fold > .foldbody { padding: 0 var(--s5) var(--s5); display: grid; gap: v
   table.stack tr.sorthead:first-child { display: flex; flex-wrap: wrap; gap: 6px 12px; border: 0; background: none; padding: 0 0 6px; }
   table.stack tr.sorthead th { display: inline-block; border: 0; padding: 0; }
   table.stack.acts td.a-by, table.stack.acts td.a-tx { order: 4; }
+  table.stack.acts td.a-you .sub { display: none; }
+  table.stack.mt td.m-tx { text-align: left; }
+  table.stack.mt td.r { text-align: left; }
   .mnote { background: var(--card); border-color: var(--line); width: 100%; }
   .approve { grid-template-columns: 1fr; gap: 0; }
   .approve li { border-top: 0; border-left: 3px solid var(--line); padding: 6px 0 10px 12px; }
@@ -990,6 +1015,14 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
           <ul class="key" id="byPlanKey"></ul>
         </section>
       </div>
+      <section class="panel hidden" id="countsPanel">
+        <div class="panelhead"><h2>Visitors, last 30 days</h2><button class="ghost sm" type="button" id="countsCsv">Download CSV</button></div>
+        <p class="muted small" id="countsLead">Approximate. Each visitor counts once a day for each step. No cookies, wallets or addresses are kept.</p>
+        <div class="tablewrap"><table id="countsFunnel"></table></div>
+        <p class="muted small" id="countsMore"></p>
+        <details class="older" id="countsDays"><summary>Day by day</summary><div class="tablewrap"><table id="countsT"></table></div></details>
+        <div class="err hidden" id="countsErr"></div>
+      </section>
     </div>
 
     <!-- ================= YOUR PAGE ================= -->
@@ -1461,6 +1494,12 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
           </div>
           <p class="small" id="ownMsg" role="status"></p>
         </section>
+        <section class="panel" id="countsPubPanel">
+          <h2>Share your daily visitor counts</h2>
+          <p class="muted small">Off unless you turn it on. When it's on, anyone can read your site's daily totals at <span class="mono" id="countsUrl">/v1/counts</span>: per day, how many visitors opened your page, came from a partner's link, pressed a plan, signed in, and started, finished, failed or cancelled a payment. Only those numbers: no wallets, no addresses, nothing about any visitor. A partner site such as Kaspa Vision can then read them itself. You always see them in Overview either way.</p>
+          <label class="check" style="margin-top:10px"><input type="checkbox" id="countsPub"> Make my daily visitor counts public</label>
+          <div class="small" id="countsPubMsg" role="status" style="margin-top:6px"></div>
+        </section>
         <section class="panel hidden" id="visPanel">
           <h2>Who can see your page</h2>
           <div style="display:grid;gap:12px;margin-top:var(--s3)">
@@ -1649,7 +1688,7 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
 
 <script src="/assets/kaspire-mobile.js?v=2"></script>
 <script src="/assets/dash-theme.js?v=1"></script>
-<script src="/assets/dashboard.js?v=85"></script>
+<script src="/assets/dashboard.js?v=86"></script>
 <script src="/assets/walk.js?v=2"></script>
 </body>
 </html>

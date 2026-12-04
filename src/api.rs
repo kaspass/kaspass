@@ -26,6 +26,7 @@ mod guide;
 mod badges;
 mod cardspec;
 mod payers;
+mod counts;
 pub(crate) mod chainwatch;
 pub use chainwatch::next_node;
 
@@ -353,6 +354,7 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     }
     members::backfill(&state);
     tokio::spawn(alerts::run(state.clone()));
+    tokio::spawn(counts::run(state.home.clone()));
     if state.chain.lock().await.is_live() {
         tokio::spawn(payers::run(state.clone()));
     }
@@ -654,6 +656,10 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
         .route("/v1/creator/member-wallet", post(payers::creator_who))
         .route("/v1/creator/own-wallets", get(payers::creator_get).post(payers::creator_set))
         .route("/v1/creator/skip-ahead", post(chainwatch::creator_skip))
+        .route("/v1/count", post(counts::beacon))
+        .route("/v1/counts", get(counts::public))
+        .route("/v1/creator/counts", get(counts::creator_get).post(counts::creator_set))
+        .route("/v1/creator/counts.csv", get(counts::creator_csv))
         .route("/v1/creator/alerts", get(alerts::creator_get).post(alerts::creator_set))
         .route("/v1/creator/alerts/test", post(alerts::creator_test))
         .route("/v1/creator/visibility", get(home::visibility_get).post(home::visibility_set))
@@ -1546,7 +1552,10 @@ async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> axu
         return (StatusCode::FORBIDDEN, "requests that change something must come from this site's own pages").into_response();
     }
     if let Some(ip) = client_ip(req.headers()) {
-        if !allow(&ip, write) {
+        // The counts' beacons (update 106) have their own bucket, so they never use up a
+        // visitor's allowance for paying.
+        let key = if req.uri().path() == "/v1/count" { format!("count {ip}") } else { ip };
+        if !allow(&key, write) {
             return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "10")], "too many requests; please wait a few seconds").into_response();
         }
     }
