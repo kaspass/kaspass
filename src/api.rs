@@ -28,7 +28,6 @@ mod cardspec;
 mod payers;
 mod counts;
 pub(crate) mod chainwatch;
-pub use chainwatch::next_node;
 
 use anyhow::Result;
 use std::sync::Mutex;
@@ -439,7 +438,8 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     let mut last_try = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(61)).unwrap_or_else(std::time::Instant::now);
     let reader_state = state.clone();
     let mut current_node = second.main_url.clone();
-    let nodes = second.nodes.clone();
+    // Update 107: always another node than the current one (the list, then the public resolver).
+    let mut plan = chainwatch::NodePlan::new(second.nodes.clone());
     tokio::spawn(async move {
         let mut pages = PageCache::default();
         loop {
@@ -460,6 +460,7 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
                 chainwatch::warn_creator(&reader_state, idle).await;
             }
             let mut switch = false;
+            let mut any_ok = false;
             for ((ix, cache, snap), cursor) in scanners.iter_mut().zip(cursors.iter_mut()) {
                 let res: Result<()> = async {
                     // One page at a time, so purchases never wait behind a long catch-up, and at most
@@ -543,8 +544,14 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
                     Ok(())
                 }
                 .await;
+                if res.is_ok() {
+                    any_ok = true;
+                }
                 if let Err(e) = res {
                     let msg = format!("{e:#}");
+                    if let Some(line) = chainwatch::page_failed(&ix.card.covenant_id, &msg, &cursor.map(|c| c.to_string()).unwrap_or_default()) {
+                        eprintln!("{line}");
+                    }
                     match chainwatch::read_failed(&ix.card.covenant_id, &msg, wall_ms()) {
                         chainwatch::Next::Retry => eprintln!("indexer {}: {e} (retrying)", short_id(&ix.card.covenant_id)),
                         chainwatch::Next::Switch => {
@@ -559,15 +566,17 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
                     }
                 }
             }
+            if any_ok {
+                plan.reset();
+            }
             if switch && reader_state.chain.lock().await.is_live() {
-                match crate::connect_other(&nodes, &second.net, &current_node).await {
-                    Ok(c) => {
-                        let url = c.url();
+                match crate::connect_other(&mut plan, &second.net, &current_node).await {
+                    Ok((c, url, why)) => {
                         let old = std::mem::replace(&mut *reader_state.chain.lock().await, c);
                         if let crate::Chain::Live(o) = old {
                             let _ = o.disconnect().await;
                         }
-                        eprintln!("chain: moved from {current_node} to {url}");
+                        eprintln!("{}", chainwatch::moved_line(&current_node, &url, why));
                         current_node = url;
                     }
                     Err(e) => eprintln!("chain: couldn't move to another node ({e:#}); trying again"),
@@ -1640,7 +1649,9 @@ async fn login(State(s): State<AppState>, Query(lq): Query<LevelQ>, headers: Hea
     auth::verify_kip5(&req.message, &sig, &addr.payload).map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
     auth::check_message(&req.message, &req.address, &host, &mut s.sessions.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
 
-    let (active, passes) = passes_for(&s, &req.address).await?;
+    // While the site hasn't caught up, only the creator's own wallet can sign in (update 108), so
+    // the dashboard's Skip ahead can be reached; members still wait.
+    let (active, passes) = passes_for(&s, &req.address, req.address == site_owner(&s)).await?;
     let now_ms = s.snap.read().await.updated_ms;
     let session = s.sessions.lock().unwrap_or_else(|e| e.into_inner()).open(&req.address);
     // Only wallets that hold (or held) a pass here go in the member list; anyone else is
@@ -1664,10 +1675,20 @@ async fn login(State(s): State<AppState>, Query(lq): Query<LevelQ>, headers: Hea
     Ok(Json(LoginResponse { address: req.address, active, passes, session, now_ms }))
 }
 
-async fn passes_for(s: &AppState, address: &str) -> Result<(bool, Vec<FoundPass>), ApiError> {
+async fn passes_for(s: &AppState, address: &str, creator: bool) -> Result<(bool, Vec<FoundPass>), ApiError> {
     let owner = owner_hash_of(address).map_err(bad)?.to_string();
-    let snap = s.snap.read().await;
+    passes_in(&*s.snap.read().await, &owner, creator)
+}
+
+/// A wallet's passes for signing in. Until the site has caught up, members are asked to wait;
+/// the creator signs in with no passes listed (update 108: since 105 a site that fell behind the
+/// node's history could only be fixed with Skip ahead in the dashboard, which needs signing in,
+/// which needed a caught-up site, so it never could be).
+fn passes_in(snap: &Snapshot, owner: &str, creator: bool) -> Result<(bool, Vec<FoundPass>), ApiError> {
     if !snap.synced {
+        if creator {
+            return Ok((false, vec![]));
+        }
         return Err((StatusCode::SERVICE_UNAVAILABLE, "indexer is still catching up, try again in a moment".into()));
     }
     let mine: Vec<FoundPass> = snap.passes.iter().filter(|p| p.owner_hash == owner).cloned().collect();
@@ -3800,7 +3821,7 @@ pub(crate) fn cushion(pct: Option<u64>) -> Result<u64, ApiError> {
 /// creator's tool with --force.)
 async fn no_duplicate(s: &AppState, address: &str) -> Result<(), ApiError> {
     let conflict = |m: &str| (StatusCode::CONFLICT, m.to_string());
-    let (active, mine) = passes_for(s, address).await?;
+    let (active, mine) = passes_for(s, address, false).await?;
     if wall_ms() - s.snap.read().await.read_at_ms > STALE_MS {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "the site is catching up with the network, so it can't tell yet whether this wallet already paid. Nothing was charged; try again in a minute".into()));
     }
@@ -3911,7 +3932,7 @@ async fn pass_prepare(State(s): State<AppState>, headers: HeaderMap, Query(lq): 
     if req.action == "transfer" {
         let (to, label) = resolve_recipient(&s, req.to.as_deref().unwrap_or_default()).await?;
         // One pass per wallet applies to the recipient too.
-        if passes_for(&s, &to).await.map(|(active, _)| active).unwrap_or(false) {
+        if passes_for(&s, &to, false).await.map(|(active, _)| active).unwrap_or(false) {
             return Err((StatusCode::CONFLICT, "that wallet already has an active pass for this membership".into()));
         }
         req.to = Some(to);
@@ -4986,5 +5007,24 @@ mod auto_renew_count_test {
         assert!(!renews_by_itself(false, false, 478 * K, 10_000 * K, Some(72 * K)));
         assert!(!renews_by_itself(true, true, 478 * K, 10_000 * K, Some(72 * K)));
         assert!(!renews_by_itself(true, false, 0, 0, Some(0)));
+    }
+}
+
+#[cfg(test)]
+mod signin_while_behind_test {
+    use super::{Snapshot, StatusCode, passes_in};
+
+    /// Update 108: on 105 to 107 nobody could sign in while the site was behind, so the creator
+    /// could never reach Skip ahead (kaspass.app stuck Dec 5 to 9). Now the creator can; members
+    /// still wait.
+    #[test]
+    fn the_creator_can_sign_in_while_the_site_is_behind_and_members_wait() {
+        let behind = Snapshot { synced: false, ..Default::default() };
+        let (active, passes) = passes_in(&behind, "owner", true).expect("the creator signs in to skip ahead");
+        assert!(!active && passes.is_empty());
+        let e = passes_in(&behind, "owner", false).expect_err("a member waits until the site has caught up");
+        assert_eq!(e.0, StatusCode::SERVICE_UNAVAILABLE);
+        let caught_up = Snapshot { synced: true, ..Default::default() };
+        assert_eq!(passes_in(&caught_up, "owner", false).unwrap().0, false);
     }
 }

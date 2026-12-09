@@ -547,6 +547,20 @@ const leaks = require('./leaks.js');
     const first = { skips, t: await p.textContent('#chainSkip') };
     await p.click('#chainSkip'); await p.waitForTimeout(500);
     check('chain (105): skipping ahead takes two presses', first.skips === 0 && /Press again/.test(first.t) && skips === 1, { first, skips });
+    // Update 107: mainnet's banner keeps the oldest kept block; a test network's says the newest block, and
+    // the done message follows the server's to_kind.
+    await p.waitForTimeout(300);
+    const main107 = await p.evaluate(() => ({ main: !document.querySelector('#chainSkipMain').classList.contains('hidden'), test: !document.querySelector('#chainSkipTest').classList.contains('hidden'), msg: document.querySelector('#chainSkipMsg').textContent }));
+    check('chain (107): without a test network the banner and the done message say the oldest kept block', main107.main && !main107.test && /oldest kept block/.test(main107.msg), main107);
+    await ctx.unroute(/\/v1\/health(\?|$)/); await ctx.unroute(/\/v1\/creator\/skip-ahead(\?|$)/);
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: true, network: 'testnet-10', error: 'behind_node_history', behind_since_ms: Date.now() - 9e7, last_read_s_ago: 90000 }) }));
+    await ctx.route(/\/v1\/creator\/skip-ahead(\?|$)/, (r) => { skips++; r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, to: 'ab'.repeat(32), to_kind: 'tip' }) }); });
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    const test107 = await p.evaluate(() => ({ main: !document.querySelector('#chainSkipMain').classList.contains('hidden'), test: !document.querySelector('#chainSkipTest').classList.contains('hidden'), t: document.querySelector('#chainSkipTest').textContent }));
+    check('chain (107): on a test network the banner says Skip ahead goes to the newest block', !test107.main && test107.test && /newest block/.test(test107.t) && /Nothing on a test network matters/.test(test107.t), test107);
+    await p.click('#chainSkip'); await p.waitForTimeout(300); await p.click('#chainSkip'); await p.waitForTimeout(600);
+    const done107 = { skips, msg: await p.textContent('#chainSkipMsg') };
+    check('chain (107): on a test network, still two presses, and done says the newest block', skips === 2 && /newest block/.test(done107.msg), done107);
     await ctx.unroute(/\/v1\/health(\?|$)/);
     await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: true, error: null, behind_since_ms: null, last_read_s_ago: 4000 }) }));
     await p.evaluate(() => loadChain()); await p.waitForTimeout(400);

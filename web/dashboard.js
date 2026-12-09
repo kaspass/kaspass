@@ -792,7 +792,8 @@ async function refresh() {
   // The first time in, open the tab the link asked for (dashboard#prices), else Overview.
   if (!tabShown) { tabShown = true; showTab(startTab || "overview", startSub); }
   const r = await fetch(L("/v1/creator?session=" + encodeURIComponent(session)));
-  if (!r.ok) { setError(await r.text()); return; }
+  // Update 108: the creator can sign in while the site is behind; point them to Skip ahead.
+  if (!r.ok) { const t = await r.text(); setError(r.status === 503 ? t + ". If a red box below offers Skip ahead, use it." : t); return; }
   data = await r.json();
   renderLevelPick();
   if (document.activeElement !== $("perks")) $("perks").value = ((data.level && data.level.perks) || []).join("\n");
@@ -2811,6 +2812,10 @@ function renderChain(h) {
   const slow = !!(h && !behind && idleMin >= 60);
   show("chainBanner", behind || slow);
   show("chainSkipBox", behind);
+  // Update 107: on a test network Skip ahead goes to the newest block; mainnet keeps the oldest kept one.
+  const test = !!(h && h.network && h.network !== "mainnet");
+  show("chainSkipMain", !test);
+  show("chainSkipTest", test);
   if (behind) {
     $("chainTitle").textContent = "This site fell too far behind the network to catch up.";
     $("chainText").textContent = "The node no longer keeps the block where this site stopped reading, so it can't catch up by itself. New members and payments won't show here until it reads again.";
@@ -2835,7 +2840,10 @@ $("chainSkip").onclick = async () => {
   try {
     const r = await fetch("/v1/creator/skip-ahead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session }) });
     if (!r.ok) throw new Error(await r.text());
-    say("chainSkipMsg", " Done. The site reads from the network's oldest kept block now; this can take a minute.");
+    const out = await r.json().catch(() => ({}));
+    say("chainSkipMsg", out.to_kind === "tip"
+      ? " Done. The site reads from the network's newest block now; it should be up to date within a minute or two."
+      : " Done. The site reads from the network's oldest kept block now; this can take a minute.");
     setTimeout(loadChain, 20000);
   } catch (e) { plainSay("chainSkipMsg", e); }
 };

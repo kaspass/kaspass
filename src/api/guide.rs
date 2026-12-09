@@ -200,7 +200,16 @@ mod tests {
         }
         assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
         assert!(section("currency-display").contains("official Kaspa mark"));
-        assert!(GUIDE_MD.contains("Updated for update 106."));
+        assert!(GUIDE_MD.contains("Updated for update 108."));
+    }
+
+    /// Update 107: the Skip ahead message row says where it goes on each network.
+    #[test]
+    fn guide_says_where_skip_ahead_goes_on_each_network() {
+        let row = GUIDE_MD.lines().find(|l| l.contains("fell too far behind the network to catch up")).expect("the message row");
+        assert!(row.contains("oldest block the node still keeps on mainnet"), "{row}");
+        assert!(row.contains("on a test network it moves to the newest block"), "{row}");
+        assert!(row.contains("still sign in to your dashboard while the site is behind"), "{row}");
     }
 
     /// Update 106: the guide names the daily counts' endpoint and every field (they're public API

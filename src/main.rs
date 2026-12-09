@@ -3184,22 +3184,59 @@ async fn run_serve(cli: &Cli, card: &Path, port: u16, fee_address: Option<String
     api::serve(setups, chain, port, members, bot, discord, club, cli.home.clone(), api::SecondNode { chain: second, net: net.clone(), url: opts.cross_check.clone(), main_url, nodes: cli.node.clone() }).await
 }
 
-/// The main node to move to after failed reads (update 105): the next `--node` in the list, or
-/// another public node than `current` when no list was given.
-pub(crate) async fn connect_other(nodes: &[String], net: &str, current: &str) -> Result<Chain> {
-    if let Some(next) = api::next_node(nodes, current) {
-        return Chain::connect_to(Some(next), net).await;
-    }
-    for _ in 0..6 {
-        let c = Chain::connect_to(None, net).await?;
-        if c.url() != current {
-            return Ok(c);
+/// The main node to move to after failed reads (update 105; update 107: always another node than
+/// `current`, see `chainwatch::NodePlan`): the node, its address and why it was picked.
+pub(crate) async fn connect_other(plan: &mut api::chainwatch::NodePlan, net: &str, current: &str) -> Result<(Chain, String, &'static str)> {
+    let net = net.to_string();
+    connect_other_via(plan, current, move |node| {
+        let net = net.clone();
+        async move {
+            let c = Chain::connect_to(node, &net).await?;
+            let u = c.url();
+            Ok((c, u))
         }
-        if let Chain::Live(c) = c {
-            let _ = c.disconnect().await;
+    })
+    .await
+}
+
+/// `connect_other` with the connecting given (`None` asks the public resolver), so the simulator
+/// can stand in for nodes.
+pub(crate) async fn connect_other_via<F, Fut>(plan: &mut api::chainwatch::NodePlan, current: &str, mut connect: F) -> Result<(Chain, String, &'static str)>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<(Chain, String)>>,
+{
+    use api::chainwatch::Target;
+    let (target, why) = plan.next(current);
+    match target {
+        Target::Node(url) => {
+            eprintln!("chain: trying {url} ({why})");
+            let (c, u) = connect(Some(url)).await?;
+            Ok((c, u, why))
+        }
+        Target::Resolver => {
+            eprintln!("chain: asking the public resolver for a node ({why})");
+            for _ in 0..api::chainwatch::RESOLVER_TRIES {
+                let (c, u) = connect(None).await?;
+                if u != current {
+                    return Ok((c, u, why));
+                }
+                if let Chain::Live(c) = c {
+                    let _ = c.disconnect().await;
+                }
+            }
+            bail!("the public resolver kept giving the same node ({current})")
         }
     }
-    bail!("the public node list kept giving the same node")
+}
+
+/// Where Skip ahead moves the saved spot (update 107): the node's newest block on a test network,
+/// its pruning point on mainnet.
+pub(crate) async fn skip_point(chain: &Chain, to: api::chainwatch::SkipTo) -> Result<Hash> {
+    match to {
+        api::chainwatch::SkipTo::Tip => chain.sink().await,
+        api::chainwatch::SkipTo::PruningPoint => chain.pruning_point().await,
+    }
 }
 
 /// A second node for confirming passes: the one given, or a public node other than the main one.

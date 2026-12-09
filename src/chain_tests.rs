@@ -316,3 +316,88 @@ async fn reader_names_a_pruned_spot_and_moves_off_a_dead_node() {
     assert!(!chainwatch::behind_levels().contains(&lv.to_string()), "a dead link is still the watchdog's last resort, not the stuck state");
     chainwatch::read_ok(lv);
 }
+
+/// Update 107: a site pinned to one dead node (one `--node`, like both testnet sites on Dec 3 to
+/// 5) moves to a working node from the public resolver and catches up. On 106 the move went from
+/// the pinned node to the same node, so no read ever worked.
+#[tokio::test]
+async fn reader_pinned_to_a_dead_node_moves_to_the_resolver_and_catches_up() {
+    use crate::api::chainwatch::{self, Next, NodePlan};
+    fn node(dead: bool) -> Chain {
+        let (_cx, mut c) = sim_world("pinned");
+        if let Chain::Sim(s) = &mut c {
+            for v in 1..=3 {
+                s.blocks.push(tx_paying(v * SOMPI, false));
+                s.block_times.push(1_800_000_000_000 + v as i64);
+            }
+            if dead {
+                s.drop_reads.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        c
+    }
+    let pinned = "wss://pinned.example/kaspa/testnet-10/wrpc/borsh".to_string();
+    let mut plan = NodePlan::new(vec![pinned.clone()]);
+    let mut chain = node(true);
+    let mut current = pinned.clone();
+    let mut cursor = Some(sim_cursor(0));
+    let (mut read, mut moves, mut lines) = (0usize, 0, vec![]);
+    let lv = "pinned-dead-level";
+    for t in 0..20 {
+        match chain.blocks_page(cursor).await {
+            Ok((txs, next, done)) => {
+                read += txs.len();
+                cursor = next;
+                chainwatch::read_ok(lv);
+                plan.reset();
+                if done {
+                    break;
+                }
+            }
+            Err(e) => {
+                if chainwatch::read_failed(lv, &e.to_string(), t) == Next::Switch {
+                    let (c, url, why) = crate::connect_other_via(&mut plan, &current, |n: Option<String>| {
+                        let p = pinned.clone();
+                        async move {
+                            match n {
+                                // The list's only node is the dead one.
+                                Some(u) => Ok((node(u == p), u)),
+                                None => Ok((node(false), "wss://resolver-picked.example/kaspa/testnet-10/wrpc/borsh".to_string())),
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    lines.push(chainwatch::moved_line(&current, &url, why));
+                    chain = c;
+                    current = url;
+                    moves += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(moves, 1, "one move, after {} failed reads", chainwatch::FAILS_BEFORE_SWITCH);
+    assert!(lines[0].contains("moved from wss://pinned") && lines[0].contains("to wss://resolver-picked"), "{lines:?}");
+    assert_eq!(read, 3, "every block read from the working node");
+    assert_eq!(cursor, Some(sim_cursor(3)));
+    assert_eq!(chainwatch::error_of(lv), None);
+}
+
+/// Update 107: Skip ahead goes to the node's newest block on a test network, and to the oldest
+/// kept block on mainnet (106 always went to the oldest kept block).
+#[tokio::test]
+async fn skip_ahead_point_is_the_tip_on_testnet_and_the_pruning_point_on_mainnet() {
+    use crate::api::chainwatch::SkipTo;
+    let (_cx, mut chain) = sim_world("skip-to");
+    if let Chain::Sim(s) = &mut chain {
+        for v in 1..=10 {
+            s.blocks.push(tx_paying(v * SOMPI, false));
+            s.block_times.push(1_800_000_000_000 + v as i64);
+        }
+        s.prune_below = 3;
+    }
+    assert_eq!(crate::skip_point(&chain, SkipTo::Tip).await.unwrap(), sim_cursor(10));
+    assert_eq!(crate::skip_point(&chain, SkipTo::PruningPoint).await.unwrap(), sim_cursor(3));
+    let (txs, next, done) = chain.blocks_page(Some(sim_cursor(10))).await.unwrap();
+    assert!(txs.is_empty() && next == Some(sim_cursor(10)) && done, "from the tip there's nothing old left to read");
+}

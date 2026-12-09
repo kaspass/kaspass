@@ -13,6 +13,14 @@
 //! - after an hour without a read the creator gets one message (Telegram or Discord, if linked),
 //!   and the dashboard always shows a banner (it reads `/v1/health`).
 //!
+//! Update 107 (testnet, Dec 3 to 5, 2026): both testnet sites had one `--node`, and the move
+//! after failed reads went from that node to the same node ("moved from X to X"), so they never
+//! read again. Now `NodePlan` picks a node other than the current one: the next one in the list,
+//! else the public resolver; after the list and the resolver were both tried in one outage, the
+//! list starts again. On a test network Skip ahead goes to the node's newest block (its sink): a
+//! backlog of 41 hours can't be read on a slow node, and nothing on a test network matters.
+//! Mainnet keeps the pruning point, so as little as possible is skipped.
+//!
 //! Smaller reads while behind: none of the node's calls the reader uses takes a limit
 //! (`get_virtual_chain_from_block` and its v2 take only a confirmation count, `get_blocks` only a
 //! low hash), so a page is as big as the node makes it. The reader's own bound is MAX_PAGES pages
@@ -34,6 +42,9 @@ pub struct LevelState {
     /// When reads started failing (wall clock, ms).
     pub behind_since_ms: Option<i64>,
     pub fails: u32,
+    /// Pages in a row that timed out (update 107), and whether that was said this outage.
+    pub timeouts: u32,
+    pub said_timeouts: bool,
 }
 
 static STATE: std::sync::Mutex<Option<HashMap<String, LevelState>>> = std::sync::Mutex::new(None);
@@ -94,6 +105,42 @@ pub fn read_ok(level: &str) {
     }
 }
 
+/// Pages in a row that time out before the log says so (update 107).
+pub const TIMEOUTS_BEFORE_SAYING: u32 = 3;
+
+/// A page the node didn't answer in time (our own 60 s limit, or the RPC client's).
+pub fn is_timeout(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("took over") && m.contains("to answer") || m.contains("timeout") || m.contains("timed out")
+}
+
+/// After a failed read: when the last few pages from the same spot all timed out, the line to log
+/// (once per outage), with the page's start, for the next diagnosis. No smaller page can be asked
+/// for (see the top of this file).
+pub fn page_failed(level: &str, msg: &str, start: &str) -> Option<String> {
+    with(|m| {
+        let st = m.entry(level.to_string()).or_default();
+        if !is_timeout(msg) {
+            st.timeouts = 0;
+            return None;
+        }
+        st.timeouts += 1;
+        if st.timeouts < TIMEOUTS_BEFORE_SAYING || st.said_timeouts {
+            return None;
+        }
+        st.said_timeouts = true;
+        Some(format!(
+            "chain: plan {}: {} pages in a row from {start} timed out. The node may be too slow for pages this far back; no smaller page can be asked for (no call the reader uses takes a limit). Saying this once per outage.",
+            short(level),
+            st.timeouts
+        ))
+    })
+}
+
+fn short(id: &str) -> &str {
+    &id[..id.len().min(12)]
+}
+
 fn all_ok() -> bool {
     with(|m| m.values().all(|s| s.error.is_none() && s.fails == 0))
 }
@@ -133,14 +180,116 @@ pub fn warn_due(idle_ms: i64) -> bool {
     idle_ms >= WARN_AFTER_MS && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The next node in the `--node` list after `current` (the first if `current` isn't in it), or
-/// None without a list (then any other public node).
-pub fn next_node(nodes: &[String], current: &str) -> Option<String> {
-    if nodes.is_empty() {
-        return None;
+/// Where to move after failed reads.
+#[derive(Debug, PartialEq, Clone)]
+pub enum Target {
+    /// A node from the `--node` list.
+    Node(String),
+    /// The public resolver, which picks a node (retried until it's another than the current one).
+    Resolver,
+}
+
+/// Which node to move to after failed reads (update 107). Always another than the current one:
+/// the next in the `--node` list not yet tried in this outage, else the public resolver; once the
+/// list and the resolver were both tried, the list starts again. `reset` after a good read.
+#[derive(Debug, Default, Clone)]
+pub struct NodePlan {
+    nodes: Vec<String>,
+    tried: Vec<String>,
+    resolver_tried: bool,
+}
+
+impl NodePlan {
+    pub fn new(nodes: Vec<String>) -> Self {
+        NodePlan { nodes, ..Default::default() }
     }
-    let i = nodes.iter().position(|n| n == current).map(|i| (i + 1) % nodes.len()).unwrap_or(0);
-    Some(nodes[i].clone())
+
+    /// A read worked: the outage is over, so the next one starts from the list again.
+    pub fn reset(&mut self) {
+        self.tried.clear();
+        self.resolver_tried = false;
+    }
+
+    /// The node to try instead of `current`, and why (for the log).
+    pub fn next(&mut self, current: &str) -> (Target, &'static str) {
+        if !self.tried.iter().any(|n| n == current) {
+            self.tried.push(current.to_string());
+        }
+        if let Some(n) = self.untried_after(current) {
+            self.tried.push(n.clone());
+            return (Target::Node(n), "the next node in the --node list");
+        }
+        if !self.resolver_tried {
+            self.resolver_tried = true;
+            let why = if self.nodes.is_empty() {
+                "no --node list, so the public resolver picks another node"
+            } else if self.nodes.iter().all(|n| n == current) {
+                "the --node list has no other node, so the public resolver picks one"
+            } else {
+                "every node in the --node list was tried in this outage, so the public resolver picks one"
+            };
+            return (Target::Resolver, why);
+        }
+        // The list and the resolver were both tried: start the list again.
+        self.reset();
+        self.tried.push(current.to_string());
+        if let Some(n) = self.untried_after(current) {
+            self.tried.push(n.clone());
+            return (Target::Node(n), "the --node list and the public resolver were both tried; starting the list again");
+        }
+        self.resolver_tried = true;
+        (Target::Resolver, "no other node in the --node list; asking the public resolver again")
+    }
+
+    /// The first list entry after `current` (in list order, wrapping) that isn't `current` and
+    /// wasn't tried in this outage.
+    fn untried_after(&self, current: &str) -> Option<String> {
+        let len = self.nodes.len();
+        let start = self.nodes.iter().position(|n| n == current).map(|i| i + 1).unwrap_or(0);
+        (0..len).map(|k| &self.nodes[(start + k) % len]).find(|n| *n != current && !self.tried.contains(n)).cloned()
+    }
+}
+
+/// How many times the resolver is asked for a node other than the current one.
+pub const RESOLVER_TRIES: usize = 6;
+
+/// The log line after a move. Never "moved from X to X": if the same node came back (it can't by
+/// `NodePlan` and the resolver check, but the log must not say it moved), it says so plainly.
+pub fn moved_line(from: &str, to: &str, why: &str) -> String {
+    if from == to {
+        format!("chain: still on {to}; no other node answered ({why})")
+    } else {
+        format!("chain: moved from {from} to {to} ({why})")
+    }
+}
+
+/// Where Skip ahead moves the saved spot (update 107).
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum SkipTo {
+    /// The node's newest block (test networks: nothing there matters, and a long backlog can't be
+    /// read on a slow node).
+    Tip,
+    /// The oldest block the node keeps (mainnet: as little skipped as possible).
+    PruningPoint,
+}
+
+pub fn skip_to(mainnet: bool) -> SkipTo {
+    if mainnet { SkipTo::PruningPoint } else { SkipTo::Tip }
+}
+
+impl SkipTo {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkipTo::Tip => "tip",
+            SkipTo::PruningPoint => "pruning_point",
+        }
+    }
+    fn words(self) -> &'static str {
+        match self {
+            SkipTo::Tip => "the node's newest block (a test network: nothing in the gap matters)",
+            SkipTo::PruningPoint => "the node's oldest kept block (as little skipped as possible)",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -149,21 +298,23 @@ pub struct SkipRequest {
 }
 
 /// `POST /v1/creator/skip-ahead {session}`: only while the site is behind the node's history.
-/// Moves the saved spot to the node's oldest kept block. Payments in the gap won't show.
+/// Moves the saved spot to the node's oldest kept block on mainnet, or its newest block on a test
+/// network (update 107). Payments in the gap won't show.
 pub(super) async fn creator_skip(State(s): State<AppState>, Json(req): Json<SkipRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     let who = creator_of(&s, &req.session)?;
     if behind_levels().is_empty() {
         return Err(bad("this site isn't behind the network; nothing to skip"));
     }
-    let to = s.chain.lock().await.pruning_point().await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("the node didn't say where its history starts ({e}); try again in a minute")))?;
+    let kind = skip_to(s.card.network == "mainnet");
+    let to = crate::skip_point(&*s.chain.lock().await, kind).await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("the node didn't say where to skip to ({e}); try again in a minute")))?;
     *SKIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
-    let line = format!("{} skip ahead approved by the creator ({who}): the saved spot moves to the node's oldest kept block {to}; payments before it won't show", utc_iso(wall_ms()));
+    let line = format!("{} skip ahead approved by the creator ({who}): the saved spot moves to {} {to}; payments before it won't show", utc_iso(wall_ms()), kind.words());
     eprintln!("chain: {line}");
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(s.home.join("chain-skips.log")) {
         let _ = writeln!(f, "{line}");
     }
-    Ok(Json(serde_json::json!({ "ok": true, "to": to.to_string() })))
+    Ok(Json(serde_json::json!({ "ok": true, "to": to.to_string(), "to_kind": kind.as_str() })))
 }
 
 /// Tells the creator once that the site hasn't read the chain for an hour.
@@ -208,13 +359,82 @@ mod tests {
         read_ok(lv);
     }
 
+    fn s(x: &str) -> String {
+        x.to_string()
+    }
+
     #[test]
-    fn rotates_through_the_node_list() {
-        let n = vec!["wss://a".to_string(), "wss://b".to_string()];
-        assert_eq!(next_node(&n, "wss://a").as_deref(), Some("wss://b"));
-        assert_eq!(next_node(&n, "wss://b").as_deref(), Some("wss://a"));
-        assert_eq!(next_node(&n, "wss://other").as_deref(), Some("wss://a"));
-        assert_eq!(next_node(&[], "wss://a"), None);
+    fn one_node_list_moves_to_the_resolver_not_back_to_itself() {
+        // 106 went from electron-10 to electron-10 here (its next_node on a one-entry list).
+        let e = "wss://electron-10.example/kaspa/testnet-10/wrpc/borsh";
+        let mut p = NodePlan::new(vec![s(e)]);
+        let (t, why) = p.next(e);
+        assert_eq!(t, Target::Resolver);
+        assert!(why.contains("no other node"), "{why}");
+        // The resolver's node fails too: back to the list.
+        assert_eq!(p.next("wss://resolver-node").0, Target::Node(s(e)));
+        // And the pinned one fails again: the resolver again, never the same node.
+        assert_eq!(p.next(e).0, Target::Resolver);
+    }
+
+    #[test]
+    fn two_node_list_moves_to_the_other_then_the_resolver_then_starts_again() {
+        let mut p = NodePlan::new(vec![s("wss://a"), s("wss://b")]);
+        assert_eq!(p.next("wss://a").0, Target::Node(s("wss://b")));
+        let (t, why) = p.next("wss://b");
+        assert_eq!(t, Target::Resolver);
+        assert!(why.contains("every node"), "{why}");
+        let (t, why) = p.next("wss://r");
+        assert_eq!(t, Target::Node(s("wss://a")));
+        assert!(why.contains("starting the list again"), "{why}");
+        assert_eq!(p.next("wss://a").0, Target::Node(s("wss://b")));
+        // A good read ends the outage: the next one starts from the list.
+        p.reset();
+        assert_eq!(p.next("wss://b").0, Target::Node(s("wss://a")));
+    }
+
+    #[test]
+    fn no_list_always_asks_the_resolver_and_a_strange_current_starts_at_the_top() {
+        let mut p = NodePlan::new(vec![]);
+        assert_eq!(p.next("wss://x").0, Target::Resolver);
+        assert_eq!(p.next("wss://y").0, Target::Resolver);
+        let mut p = NodePlan::new(vec![s("wss://a"), s("wss://b")]);
+        assert_eq!(p.next("wss://other").0, Target::Node(s("wss://a")));
+    }
+
+    #[test]
+    fn the_move_line_names_two_different_nodes() {
+        let l = moved_line("wss://a", "wss://b", "the next node in the --node list");
+        assert!(l.contains("moved from wss://a to wss://b"), "{l}");
+        let same = moved_line("wss://a", "wss://a", "x");
+        assert!(!same.contains("moved from"), "{same}");
+    }
+
+    #[test]
+    fn skip_ahead_goes_to_now_on_test_networks_and_to_the_pruning_point_on_mainnet() {
+        assert_eq!(skip_to(false), SkipTo::Tip);
+        assert_eq!(skip_to(true), SkipTo::PruningPoint);
+        assert_eq!(SkipTo::Tip.as_str(), "tip");
+        assert_eq!(SkipTo::PruningPoint.as_str(), "pruning_point");
+    }
+
+    #[test]
+    fn three_page_timeouts_in_a_row_are_said_once_with_the_start() {
+        let lv = "timeouts-test";
+        let t = "the node took over 60 s to answer; trying again";
+        assert_eq!(page_failed(lv, t, "abc123"), None);
+        assert_eq!(page_failed(lv, "WebSocket is not connected", "abc123"), None, "a dropped link breaks the run");
+        assert_eq!(page_failed(lv, t, "abc123"), None);
+        assert_eq!(page_failed(lv, "RPC request timeout", "abc123"), None);
+        let line = page_failed(lv, t, "abc123").expect("said on the third in a row");
+        assert!(line.contains("abc123") && line.contains("3 pages in a row"), "{line}");
+        assert_eq!(page_failed(lv, t, "abc123"), None, "once per outage");
+        read_ok(lv);
+        for _ in 0..2 {
+            assert_eq!(page_failed(lv, t, "def456"), None);
+        }
+        assert!(page_failed(lv, t, "def456").is_some(), "a new outage says it again");
+        read_ok(lv);
     }
 
     #[test]

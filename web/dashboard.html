@@ -966,7 +966,8 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
       <h2 id="chainTitle" style="margin-top:0">This site fell too far behind the network to catch up.</h2>
       <p class="muted" id="chainText"></p>
       <div id="chainSkipBox" class="hidden">
-        <p class="small"><b>Skipping ahead</b> moves this site's reading to the oldest block the network still keeps, so as little as possible is skipped. <b>Payments made in the gap won't show</b> in your dashboard (they are still safe on chain and in your vault).</p>
+        <p class="small" id="chainSkipMain"><b>Skipping ahead</b> moves this site's reading to the oldest block the network still keeps, so as little as possible is skipped. <b>Payments made in the gap won't show</b> in your dashboard (they are still safe on chain and in your vault).</p>
+        <p class="small hidden" id="chainSkipTest"><b>Skipping ahead</b> on a test network moves this site's reading to the network's newest block, so it reads again within a minute or two. Nothing on a test network matters, so the whole gap is skipped. <b>Test payments made in the gap won't show</b> in your dashboard.</p>
         <button id="chainSkip" class="ghost">Skip ahead</button>
         <span class="small" id="chainSkipMsg" role="status"></span>
       </div>
@@ -1688,7 +1689,7 @@ html.stream .walk-streamonly { display: block; border-left: 3px solid var(--acce
 
 <script src="/assets/kaspire-mobile.js?v=2"></script>
 <script src="/assets/dash-theme.js?v=1"></script>
-<script src="/assets/dashboard.js?v=86"></script>
+<script src="/assets/dashboard.js?v=88"></script>
 <script src="/assets/walk.js?v=2"></script>
 </body>
 </html>
