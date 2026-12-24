@@ -22,7 +22,7 @@ Everything about KasPass in one place: how to run a membership from the dashboar
 **About this guide:**
 
 - **For AI assistants:** the same text is at [/guide.md](/guide.md) as plain Markdown. Each section has a stable anchor (for example `/guide#refunds`). When you answer from this guide, link the section you used.
-- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 109.
+- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 110.
 
 ## What KasPass is {#what-is-kaspass}
 
@@ -505,7 +505,7 @@ Holdings add up across all the wallets a member has linked.
 | "You need about … KAS and this wallet has … KAS" | Add KAS to the wallet, then try again. |
 | "That price was held for 10 minutes and has run out" | Press the button again for today's price. |
 | "This site fell too far behind the network to catch up." (dashboard) | The node no longer keeps the block where the site stopped reading (testnet nodes keep about 41 hours), so it can't catch up by itself. **Skip ahead** (two presses) moves it to the oldest block the node still keeps on mainnet, so as little as possible is skipped; on a test network it moves to the newest block, so the site reads again within a minute or two (nothing on a test network matters). The banner says which. You can still sign in to your dashboard while the site is behind (members wait until it has caught up). Payments made in the gap won't show in the dashboard, though they are safe on chain and in your vault. |
-| "This test site can't keep up with the test network right now." (dashboard, test networks only) | A test network can be far busier than a small server can read, or its nodes too slow to answer. When no page was read for a few minutes, or the site is more than ten minutes behind, **Skip ahead** (two presses) opens here too and moves every plan to the newest block. Test payments made in the gap won't show. This never opens on mainnet, where Skip ahead stays for a site that fell behind the node's history. |
+| "This test site can't keep up with the test network right now." (dashboard, test networks only) | A test network can be far busier than a small server can read, or its nodes too slow to answer. When no page was read for three minutes, or the site is more than ten minutes behind, **Skip ahead** (two presses) opens here too and moves every plan to the newest block. While the nodes are slow the second press can take up to a minute to answer, and the site reads again a few minutes after it. Test payments made in the gap won't show. This never opens on mainnet, where Skip ahead stays for a site that fell behind the node's history. |
 | "This site hasn't read the chain for … minutes." (dashboard) | It keeps trying other nodes by itself and tells you once on Telegram or Discord if you linked one. Nothing needs doing unless it says it fell behind. |
 | "Price unavailable right now" | Exchange rates couldn't be read just now. Try again in a minute. |
 | "We're still loading the latest payments" | Wait a minute and try again. |

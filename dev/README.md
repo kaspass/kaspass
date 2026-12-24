@@ -16,6 +16,14 @@ dev/check.sh
 
 Nothing here touches a real network or a real wallet: the simulated site uses made-up keys, made-up exchange rates and free test KAS.
 
+# The stuck test site (about seven minutes, on its own)
+
+`dev/stuck.sh` starts a simulated site whose node stops answering pages (`KASPASS_SIM_HANG=<file>`: while that file exists every page hangs, and the reader gives up after its 60 seconds with the node connection held, as on a live site). `dev/stuck.js` then signs in as the creator in a real browser and checks that Skip ahead opens three minutes after the last page, that two presses approve it (the second can take up to a minute), that a second request gets the same answer, and that the site reads from the newest block once pages answer again. It must print `STUCK OK`. Run it whenever the chain reader, the watchdog or Skip ahead changes; it isn't part of `dev/check.sh` because of the wait.
+
+```
+dev/stuck.sh
+```
+
 # Before every push
 
 `dev/privacy-scan.sh` checks the files and every commit that isn't on GitHub yet for secret-looking files, keys and tokens, public IP addresses, user folder paths, a list of private words and the commit authors. It prints `CLEAN` only when there's nothing to fix, so push with:

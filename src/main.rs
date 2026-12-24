@@ -989,6 +989,13 @@ impl Chain {
                 Ok((txs, Some(last), caught_up))
             }
             Chain::Sim(s) => {
+                // Simulator only (update 110): while the file named by KASPASS_SIM_HANG exists, a
+                // page never answers, like a node too slow to serve it. The reader gives up after
+                // its own page timeout, with the node connection held all that time, as on a live
+                // site. `dev/stuck.js` uses it to test the stuck state for real.
+                if std::env::var("KASPASS_SIM_HANG").ok().is_some_and(|p| std::path::Path::new(&p).exists()) {
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
                 s.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if s.drop_reads.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                     s.drop_reads.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);

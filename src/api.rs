@@ -239,6 +239,12 @@ fn watchdog() {
                 warned = false;
                 continue;
             }
+            // A skip ahead the creator approved is waiting for the reader's next round (update
+            // 110): a restart now would lose it. Bounded, so a reader that never comes round is
+            // still restarted (`chainwatch::SKIP_HOLD_MS`).
+            if chainwatch::skip_holds_now(wall_ms()) {
+                continue;
+            }
             // Behind the node's history isn't a hang: a restart would only repeat it (update 105).
             if !chainwatch::watchdog_may_restart() {
                 if !warned {
@@ -756,6 +762,9 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
         synced &= l.snap.read().await.synced;
     }
     let snap = s.snap.read().await;
+    // Update 110: on a test network, no page for a few minutes reads `node_not_answering` here
+    // even before three reads have failed (`chainwatch::stuck_label`); mainnet is unchanged.
+    let (error, behind_since_ms) = chainwatch::health_now(s.card.network == "mainnet", wall_ms());
     Json(serde_json::json!({
         "ok": true,
         "synced": synced,
@@ -771,8 +780,8 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
         "empty": s.card.placeholder,
         // Update 105: why reads fail, if they do ("behind_node_history" or "node_not_answering"),
         // and since when (ms).
-        "error": chainwatch::health().0,
-        "behind_since_ms": chainwatch::health().1,
+        "error": error,
+        "behind_since_ms": behind_since_ms,
         // Update 109: how far behind the network the reader is (seconds; null until a page was
         // read), and whether the creator can skip ahead now.
         "lag_s": chainwatch::lag_ms(wall_ms()).map(|l| l / 1000),

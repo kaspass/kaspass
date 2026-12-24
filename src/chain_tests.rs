@@ -569,3 +569,70 @@ fn skip_ahead_opens_for_a_stuck_test_site_but_not_on_mainnet() {
     assert!(!skip_open(false, false, None, Some(0), now));
     assert!(!skip_open(false, false, None, None, now));
 }
+
+/// Update 110 (kaspass.app, Dec 24, 2026, the day 109 went on): three plans at three different
+/// spots, every page timing out after 60 seconds. A round was three minutes and gave every plan
+/// one failed read, so no plan had the three failed reads that make the `node_not_answering`
+/// label before the watchdog's ten minutes, and Skip ahead never opened. Now three minutes
+/// without a page open it on a test network, whatever the failed reads were called.
+#[test]
+fn skip_ahead_opens_after_three_minutes_without_a_page_whatever_the_reads_were_called() {
+    use crate::api::chainwatch::{error_of, read_failed, read_ok, skip_open, stuck_label, Next, BEHIND, NO_NODE, STUCK_NO_NODE_MS};
+    let start = 1_800_000_000_000; // the site started; no page since
+    let open = |mainnet: bool, err: Option<&'static str>, since: Option<i64>, last_page: Option<i64>, now: i64| {
+        let (e, s) = stuck_label(mainnet, err, since, last_page, now);
+        skip_open(mainnet, e == Some(BEHIND), if e == Some(NO_NODE) { s } else { None }, None, now)
+    };
+    // What 109 waited for: a plan's label. Rounds one and two (three and six minutes after the
+    // start) leave every plan with one and two failed reads and no label.
+    let plans = ["t110-a", "t110-b", "t110-c"];
+    let timeout = "the node took over 60 s to answer; trying again";
+    for round in 1..=2i64 {
+        for p in plans {
+            assert_eq!(read_failed(p, timeout, start + round * 181_000), Next::Retry);
+            assert_eq!(error_of(p), None, "no label after {round} failed read(s)");
+        }
+        assert!(!skip_open(false, false, None, None, start + round * 181_000), "109: closed after round {round}");
+    }
+    // Round three ends after nine minutes at the earliest: only then is there a label.
+    for p in plans {
+        assert_eq!(read_failed(p, timeout, start + 3 * 185_000), Next::Switch);
+        assert_eq!(error_of(p), Some(NO_NODE));
+        read_ok(p);
+    }
+    // 110: closed in the first three minutes, open from then on, with no label on any plan.
+    let first_fail = start + 181_000;
+    assert!(!open(false, None, None, Some(start), start + STUCK_NO_NODE_MS - 1));
+    assert!(open(false, None, None, Some(start), start + STUCK_NO_NODE_MS));
+    assert!(open(false, None, Some(first_fail), Some(start), first_fail));
+    assert_eq!(stuck_label(false, None, Some(first_fail), Some(start), first_fail), (Some(NO_NODE), Some(start)), "/v1/health says so, since the last page");
+    // A page read since: closed again, and the count starts at that page.
+    let page = start + 5 * 60_000;
+    assert!(!open(false, None, None, Some(page), page + STUCK_NO_NODE_MS - 1));
+    assert_eq!(stuck_label(false, None, None, Some(page), page + 1_000), (None, None));
+    assert!(open(false, None, None, Some(page), page + STUCK_NO_NODE_MS));
+    // Before the reader has started there is nothing to count from.
+    assert!(!open(false, None, None, None, start + 60 * 60_000));
+    // A label a plan already carries stays as it is, with its own start.
+    assert_eq!(stuck_label(false, Some(BEHIND), Some(first_fail), Some(start), first_fail + 60 * 60_000), (Some(BEHIND), Some(first_fail)));
+    assert_eq!(stuck_label(false, Some(NO_NODE), Some(first_fail), Some(start), first_fail + 1), (Some(NO_NODE), Some(first_fail)));
+    // Mainnet: nothing changes, however long no page came.
+    assert_eq!(stuck_label(true, None, Some(first_fail), Some(start), start + 60 * 60_000), (None, Some(first_fail)));
+    assert!(!open(true, None, Some(first_fail), Some(start), start + 60 * 60_000));
+}
+
+/// Update 110: a skip the creator approved waits for the reader's next round, and a round of
+/// pages that time out is a minute for each plan. The watchdog used to restart the site in that
+/// wait (ten minutes without a page), and the skip was gone. Now it holds off while a skip
+/// waits, for at most a quarter of an hour.
+#[test]
+fn a_waiting_skip_keeps_the_watchdog_away_but_not_for_ever() {
+    use crate::api::chainwatch::{skip_holds, SKIP_HOLD_MS};
+    let approved = 1_800_000_000_000;
+    assert!(!skip_holds(false, approved, approved + 1), "nothing waits: the watchdog works as before");
+    assert!(skip_holds(true, approved, approved));
+    assert!(skip_holds(true, approved, approved + SKIP_HOLD_MS - 1));
+    assert!(!skip_holds(true, approved, approved + SKIP_HOLD_MS), "a reader that never comes round is restarted after all");
+    // Longer than a round of timed-out pages on a site with a dozen plans (a minute each).
+    assert!(SKIP_HOLD_MS >= 12 * 60_000 + 60_000);
+}

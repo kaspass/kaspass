@@ -30,6 +30,23 @@
 //! `/v1/health` says how far behind the reader is (`lag_s`) and whether Skip ahead is open
 //! (`can_skip`).
 //!
+//! Update 110 (kaspass.app, Dec 24, 2026, the day 109 went on): "no page was read for a few
+//! minutes" was only counted once a plan carried the `node_not_answering` label, and a plan gets
+//! that label after three failed reads. The site's three plans stood at three different spots, so
+//! a round was three pages of 60 seconds each and every plan failed once a round: the label was
+//! due after nine or ten minutes, and the watchdog restarted the site at ten, every time. Skip
+//! ahead never opened. Now:
+//! - the count is what it says: the time since the last page was read, or since the site started
+//!   (`last_page_ms`, `stuck_label`). After three minutes without one, a test site says
+//!   `node_not_answering` in `/v1/health` and Skip ahead is open, whatever the failed reads were
+//!   called and however many there were;
+//! - a skip the creator approved isn't lost to the watchdog: while it waits for the reader's next
+//!   round (a minute for each plan whose page times out), the watchdog leaves the site running,
+//!   for at most `SKIP_HOLD_MS` (`skip_holds`). While it waits, Skip ahead is closed, and a second
+//!   request gets the same answer without asking the node again.
+//!
+//! Mainnet is unchanged: only a plan behind the node's history can skip.
+//!
 //! Smaller reads while behind: none of the node's calls the reader uses takes a limit
 //! (`get_virtual_chain_from_block` and its v2 take only a confirmation count, `get_blocks` only a
 //! low hash), so a page is as big as the node makes it. The reader's own bound is MAX_PAGES pages
@@ -58,6 +75,8 @@ pub struct LevelState {
 
 static STATE: std::sync::Mutex<Option<HashMap<String, LevelState>>> = std::sync::Mutex::new(None);
 static SKIP: std::sync::Mutex<Option<kaspa_consensus_core::Hash>> = std::sync::Mutex::new(None);
+/// When the creator approved the skip that is waiting (wall clock, ms). Update 110.
+static SKIP_AT_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn with<T>(f: impl FnOnce(&mut HashMap<String, LevelState>) -> T) -> T {
@@ -213,9 +232,43 @@ pub fn skip_open(mainnet: bool, behind: bool, no_node_since_ms: Option<i64>, lag
     no_node_since_ms.is_some_and(|t| now_ms - t >= STUCK_NO_NODE_MS) || lag_ms.is_some_and(|l| l >= STUCK_LAG_MS)
 }
 
-/// Whether the creator may skip ahead now.
-pub fn can_skip(mainnet: bool, now_ms: i64) -> bool {
+/// When the last page was read (wall clock, ms): the site's start until the first one. None
+/// before the reader has started. Update 110.
+pub fn last_page_ms() -> Option<i64> {
+    match LAST_PROGRESS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        t => Some(t),
+    }
+}
+
+/// The reader's trouble and since when, as `/v1/health` shows it (the rule by itself, for tests).
+/// Update 110: a test site that hasn't read a page for `STUCK_NO_NODE_MS` says
+/// `node_not_answering`, since the last page it read, even when no plan carries that label yet
+/// (a plan gets it after `FAILS_BEFORE_SWITCH` failed reads, and one failed read can take a
+/// minute for each plan). A label a plan already carries, and everything on mainnet, stay as
+/// they are.
+pub fn stuck_label(mainnet: bool, err: Option<&'static str>, since_ms: Option<i64>, last_page_ms: Option<i64>, now_ms: i64) -> (Option<&'static str>, Option<i64>) {
+    if mainnet || err.is_some() {
+        return (err, since_ms);
+    }
+    match last_page_ms {
+        Some(t) if now_ms - t >= STUCK_NO_NODE_MS => (Some(NO_NODE), Some(since_ms.map_or(t, |s| s.min(t)))),
+        _ => (err, since_ms),
+    }
+}
+
+/// For `/v1/health` and Skip ahead: the reader's trouble right now, and since when.
+pub fn health_now(mainnet: bool, now_ms: i64) -> (Option<&'static str>, Option<i64>) {
     let (err, since) = health();
+    stuck_label(mainnet, err, since, last_page_ms(), now_ms)
+}
+
+/// Whether the creator may skip ahead now. Closed while an approved skip waits for the reader.
+pub fn can_skip(mainnet: bool, now_ms: i64) -> bool {
+    if skip_waiting().is_some() {
+        return false;
+    }
+    let (err, since) = health_now(mainnet, now_ms);
     skip_open(mainnet, err == Some(BEHIND), if err == Some(NO_NODE) { since } else { None }, lag_ms(now_ms), now_ms)
 }
 
@@ -228,6 +281,31 @@ pub fn behind_levels() -> Vec<String> {
 /// would only repeat the same failure.
 pub fn watchdog_may_restart() -> bool {
     behind_levels().is_empty()
+}
+
+/// The longest an approved skip keeps the watchdog from restarting the site. The reader takes
+/// the skip at the start of its next round, and a round of pages that time out is a minute for
+/// each plan, so this covers a site with a dozen plans; after it the watchdog is the last resort
+/// again (a reader that never comes round is hung).
+pub const SKIP_HOLD_MS: i64 = 15 * 60 * 1000;
+
+/// How long the node gets to say where a skip goes (its newest block, or the oldest it keeps).
+pub const SKIP_POINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a waiting skip keeps the watchdog away (the rule by itself, for tests).
+pub fn skip_holds(waiting: bool, approved_ms: i64, now_ms: i64) -> bool {
+    waiting && now_ms - approved_ms < SKIP_HOLD_MS
+}
+
+/// The skip the creator approved that the reader hasn't taken yet, if any.
+pub fn skip_waiting() -> Option<kaspa_consensus_core::Hash> {
+    *SKIP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the watchdog should leave the site running for a waiting skip (update 110): a restart
+/// would lose the skip, and the site would be stuck again without the creator knowing.
+pub fn skip_holds_now(now_ms: i64) -> bool {
+    skip_holds(skip_waiting().is_some(), SKIP_AT_MS.load(std::sync::atomic::Ordering::Relaxed), now_ms)
 }
 
 /// The skip ahead the creator approved, taken by the reader at the start of its next round.
@@ -364,11 +442,26 @@ pub struct SkipRequest {
 pub(super) async fn creator_skip(State(s): State<AppState>, Json(req): Json<SkipRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     let who = creator_of(&s, &req.session)?;
     let mainnet = s.card.network == "mainnet";
+    let kind = skip_to(mainnet);
+    // Update 110: a skip is already on its way to the reader. Same answer, nothing asked twice.
+    if let Some(to) = skip_waiting() {
+        return Ok(Json(serde_json::json!({ "ok": true, "to": to.to_string(), "to_kind": kind.as_str(), "waiting": true })));
+    }
     if !can_skip(mainnet, wall_ms()) {
         return Err(bad("this site isn't behind the network; nothing to skip"));
     }
-    let kind = skip_to(mainnet);
-    let to = crate::skip_point(&*s.chain.lock().await, kind).await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("the node didn't say where to skip to ({e}); try again in a minute")))?;
+    // While pages time out the reader holds the node connection for up to a minute at a time, so
+    // this can take that long to answer. The question itself is bounded (update 110), so a node
+    // that answers nothing can't keep the connection from the reader.
+    let to = {
+        let chain = s.chain.lock().await;
+        match tokio::time::timeout(SKIP_POINT_TIMEOUT, crate::skip_point(&chain, kind)).await {
+            Ok(Ok(to)) => to,
+            Ok(Err(e)) => return Err((StatusCode::SERVICE_UNAVAILABLE, format!("the node didn't say where to skip to ({e}); try again in a minute"))),
+            Err(_) => return Err((StatusCode::SERVICE_UNAVAILABLE, "the node took too long to say where to skip to; try again in a minute".to_string())),
+        }
+    };
+    SKIP_AT_MS.store(wall_ms(), std::sync::atomic::Ordering::Relaxed);
     *SKIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
     let line = format!("{} skip ahead approved by the creator ({who}): the saved spot moves to {} {to}; payments before it won't show", utc_iso(wall_ms()), kind.words());
     eprintln!("chain: {line}");

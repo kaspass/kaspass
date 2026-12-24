@@ -200,7 +200,7 @@ mod tests {
         }
         assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
         assert!(section("currency-display").contains("official Kaspa mark"));
-        assert!(GUIDE_MD.contains("Updated for update 109."));
+        assert!(GUIDE_MD.contains("Updated for update 110."));
     }
 
     /// Update 109: the guide says Skip ahead also opens for a stuck test site (never on mainnet),
