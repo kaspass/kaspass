@@ -402,6 +402,32 @@ const text = (u, h = {}) => new Promise((resolve, reject) => {
       check(`104 /assets/${f} is served`, r.status === 200 && /svg|woff2/.test(r.headers.get('content-type') || ''), r.status);
     }
   }
+  // Update 109: a site with one plan shows that plan's badges and lines in one card (108 drew none),
+  // and a site with several plans doesn't. /v1/levels is cut down to one plan for this page only.
+  {
+    const L = S.replace('127.0.0.1', 'localhost');
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    await ctx.route(/\/v1\/levels(\?|$)/, async (r) => {
+      const res = await r.fetch(); const j = await res.json(); const one = j.levels[0];
+      one.perks = ['Members-only posts', 'Monthly live Q&A']; one.badges_custom = true; one.badges = [{ kind: 'text', text: 'Holiday sale', tone: 'red' }];
+      j.levels = [one];
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(j) });
+    });
+    const q = await ctx.newPage();
+    const errs = []; q.on('pageerror', (e) => errs.push(String(e)));
+    await q.goto(L + '/'); await q.waitForTimeout(3500);
+    const one = await q.evaluate(() => { const x = document.querySelector('#onePlan'); return { on: !!x && !x.classList.contains('hidden'), text: x ? x.innerText : '', badge: !!(x && x.querySelector('.cs-badge.t-red')), lis: x ? x.querySelectorAll('li').length : 0, cards: !document.querySelector('#levelsBox').classList.contains('hidden') }; });
+    check('109 one plan: its badge and its lines show in one card, with no plan cards and no script errors', one.on && one.badge && one.lis === 2 && /Members-only posts/.test(one.text) && /Holiday sale/i.test(one.text) && !one.cards && errs.length === 0, { one, errs });
+    if (SHOTS) await q.screenshot({ path: `${SHOTS}/one-plan.png`, fullPage: true });
+    await ctx.close();
+    const q2 = await contexts.desk.newPage();
+    await q2.goto(L + '/'); await q2.waitForTimeout(3000);
+    check('109 several plans: the one-plan card stays away', await q2.evaluate(() => document.querySelector('#onePlan').classList.contains('hidden') && !document.querySelector('#levelsBox').classList.contains('hidden')));
+    await q2.close();
+    const css = (await text('/assets/cards.css')).body;
+    check('109 cards.css: card edges #5F7A78 at night and #778A86 by day, no opacity on the struck price, the page\'s dividers keep their soft colours',
+      css.includes('--kv-line: #5F7A78; --kv-line2: #5F7A78') && css.includes('--kv-line: #778A86; --kv-line2: #778A86') && !/fiatline s[^}]*opacity/.test(css) && css.includes('--line: #1C3135') && css.includes('--line: #D3E3DE'));
+  }
   await b.close();
   console.log(ok ? 'ALL OK' : 'SOME FAILED');
   process.exit(ok ? 0 : 1);

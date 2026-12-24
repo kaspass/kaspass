@@ -1719,6 +1719,22 @@ async function loadLevels() {
   $("levelsKas").textContent = (curs.length ? "You pay in KAS, the Kaspa coin. " : "") + "Nothing renews by itself unless you choose to prepay renewals.";
   show("levelsKas", levels.length > 1);
   levelsTail();
+  renderOnePlan();
+}
+// A site with one plan draws no plan cards, so until update 109 that plan's badges and its "what
+// it includes" lines had nowhere to show. They show in one card above the sign-in box. (With two
+// plans or more the cards carry them, as before.)
+function renderOnePlan() {
+  const l = levels.length === 1 ? levels[0] : null;
+  const perks = l ? (l.perks || []).filter(Boolean) : [];
+  const badges = l ? (l.badges_custom ? badgesHtml(l) : l.badge ? `<div class="cs-badge">${escH(l.badge)}</div>` : "") : "";
+  if (!l || (!perks.length && !badges)) { show("onePlan", false); return; }
+  $("onePlan").innerHTML = `<div class="levels"><div class="lvl">` +
+    (badges ? `<div class="cs-badges">${badges}</div>` : "") +
+    `<div class="ln">${escH(l.name)}</div>` +
+    (perks.length ? `<div class="det"><div class="inc">What it includes</div><ul>${perks.map((x) => `<li>${escH(x)}</li>`).join("")}</ul></div>` : "") +
+    `</div></div>`;
+  show("onePlan", true);
 }
 // At the top of the page: the lowest price and a way straight to the plans.
 function renderHero() {
@@ -2894,12 +2910,16 @@ function customBadges(d, l) {
   d.querySelectorAll(".cs-early, .cs-save, .cs-badge, .cs-badges").forEach((e) => e.remove());
   const lp = d.querySelector(".lp");
   if (!lp || d.classList.contains("owned")) return;
+  const html = badgesHtml(l);
+  if (html) lp.insertAdjacentHTML("afterbegin", `<div class="cs-badges">${html}</div>`);
+}
+// The creator's own badges as HTML, in their order and colours.
+function badgesHtml(l) {
   const tones = ["accent", "gold", "green", "red", "purple", "grey"];
-  const html = (l.badges || []).map((b) => {
+  return (l.badges || []).map((b) => {
     const text = b.kind === "early" && b.until_ms ? `Early price until ${earlyDay(b.until_ms, b.tz_min)}` : b.text;
     return `<div class="cs-badge k-${["text", "save", "early"].includes(b.kind) ? b.kind : "text"} t-${tones.includes(b.tone) ? b.tone : "accent"}">${escH(text || "")}</div>`;
   }).join("");
-  if (html) lp.insertAdjacentHTML("afterbegin", `<div class="cs-badges">${html}</div>`);
 }
 function saveWords(l) {
   if (!l.price || !l.period_ms) return "";

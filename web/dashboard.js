@@ -504,6 +504,9 @@ async function renderV5Price() {
     if (l.price.lifetime) $("vpLife").value = l.price.lifetime.amount;
     if (l.price.term) $("vpTerm").value = l.price.term.amount;
     $("vpFound").value = l.founding ? l.founding.amount : "";
+    // Update 109: another plan's end date and "Saved" message don't stay on screen when the plan changes.
+    if (!l.founding) $("vpFoundUntil").value = "";
+    if (VP_FOR !== l.level) { if (VP_FOR) { say("vpErr", ""); say("vpMsg", ""); } VP_FOR = l.level; }
     if (l.founding) { const d = new Date(l.founding.until_ms - 1); $("vpFoundUntil").value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
     VP_RATE = l.offer && l.offer.monthly_sompi && l.price.amount ? { cur: l.price.currency, kasPer: l.offer.monthly_sompi / KAS / l.price.amount } : null;
     vpPreview();
@@ -525,6 +528,8 @@ $("vpGo").onclick = async () => {
 };
 // What members will see: "CA$160 a month, about 580 KAS today".
 let VP_RATE = null;
+// The plan the price form was last filled for.
+let VP_FOR = null;
 function vpPreview() {
   const a = Number($("vpAmount").value), cur = $("vpCur").value;
   if (!(a > 0)) { $("vpPreview").textContent = ""; return; }
@@ -2808,10 +2813,13 @@ async function loadChain() {
 }
 function renderChain(h) {
   const behind = !!(h && h.error === "behind_node_history");
+  // Update 109: on a test network the server also opens Skip ahead when the site is stuck (the
+  // node hasn't answered for a few minutes, or the reader is more than ten minutes behind).
+  const stuck = !!(h && !behind && h.can_skip);
   const idleMin = h ? Math.floor(Number(h.last_read_s_ago || 0) / 60) : 0;
-  const slow = !!(h && !behind && idleMin >= 60);
-  show("chainBanner", behind || slow);
-  show("chainSkipBox", behind);
+  const slow = !!(h && !behind && !stuck && idleMin >= 60);
+  show("chainBanner", behind || stuck || slow);
+  show("chainSkipBox", behind || stuck);
   // Update 107: on a test network Skip ahead goes to the newest block; mainnet keeps the oldest kept one.
   const test = !!(h && h.network && h.network !== "mainnet");
   show("chainSkipMain", !test);
@@ -2819,6 +2827,10 @@ function renderChain(h) {
   if (behind) {
     $("chainTitle").textContent = "This site fell too far behind the network to catch up.";
     $("chainText").textContent = "The node no longer keeps the block where this site stopped reading, so it can't catch up by itself. New members and payments won't show here until it reads again.";
+  } else if (stuck) {
+    const lagMin = Math.floor(Number(h.lag_s || 0) / 60);
+    $("chainTitle").textContent = "This test site can't keep up with the test network right now.";
+    $("chainText").textContent = (h.error === "node_not_answering" ? "The test network's nodes aren't answering in time" : `It is about ${lagMin >= 120 ? Math.floor(lagMin / 60) + " hours" : lagMin + " minutes"} behind`) + ", which happens when the test network is very busy. You can wait, or skip ahead to now. New members and payments won't show here until it reads again.";
   } else if (slow) {
     $("chainTitle").textContent = `This site hasn't read the chain for ${idleMin >= 120 ? Math.floor(idleMin / 60) + " hours" : idleMin + " minutes"}.`;
     $("chainText").textContent = "It keeps trying other nodes by itself. New members may not show here until it does. Nothing needs doing yet.";

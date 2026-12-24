@@ -18,7 +18,7 @@ fn sim_world(tag: &str) -> (Ctx, Chain) {
     for (i, w) in [&cx.creator, &cx.alice, &cx.bob].into_iter().enumerate() {
         utxos.insert(TransactionOutpoint::new(Hash::from_bytes([i as u8 + 1; 32]), 0), UtxoEntry::new(1_000 * SOMPI, w.spk.clone(), 0, false, None));
     }
-    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default() }))
+    (cx, Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default(), reads: Default::default(), page_limit: 0 }))
 }
 
 /// A block the node hands out, holding a transaction that was never accepted (the coin set does
@@ -400,4 +400,172 @@ async fn skip_ahead_point_is_the_tip_on_testnet_and_the_pruning_point_on_mainnet
     assert_eq!(crate::skip_point(&chain, SkipTo::PruningPoint).await.unwrap(), sim_cursor(3));
     let (txs, next, done) = chain.blocks_page(Some(sim_cursor(10))).await.unwrap();
     assert!(txs.is_empty() && next == Some(sim_cursor(10)) && done, "from the tip there's nothing old left to read");
+}
+
+// ---- Update 109: one read of the network for all of a site's plans --------------------------------
+
+fn filler(chain: &mut Chain, n: u64) {
+    if let Chain::Sim(s) = chain {
+        for v in 1..=n {
+            s.blocks.push(tx_paying(v * SOMPI + 7, false));
+            s.block_times.push(s.now);
+        }
+    }
+}
+
+fn sim_reads(chain: &Chain) -> u32 {
+    match chain {
+        Chain::Sim(s) => s.reads.load(std::sync::atomic::Ordering::Relaxed),
+        _ => 0,
+    }
+}
+
+/// Update 109 (the two-plan stall on Testnet-10, Dec 21 and 22, 2026): two plans whose cursors
+/// differ (plans made at different times) are moved to the older cursor and then read every page
+/// once between them. On 108 each read its own pages, so two plans read the network twice.
+#[tokio::test]
+async fn plans_made_at_different_times_share_one_read() -> Result<()> {
+    use crate::api::reader::{self, PageCache};
+    let (cx, mut chain) = sim_world("one-read");
+    let mut st = State::default();
+    v5_tier(&cx, &mut chain, &mut st).await?;
+    let card = make_card(&cx, &st)?;
+    let start: Hash = card.start_hash.parse().unwrap();
+    filler(&mut chain, 3);
+    let a = sale_tx(&cx.creator.c(), &chain, &st, Sale::Monthly, false, cx.alice.id, "alice", Payer::Key(cx.alice.clone()), None).await?;
+    accepted_but_coin_list_behind(&mut chain, &a.tx);
+    coin_list_catches_up(&mut chain, &a.tx);
+    filler(&mut chain, 4);
+    let total = match &chain {
+        Chain::Sim(s) => s.blocks.len(),
+        _ => unreachable!(),
+    };
+    if let Chain::Sim(s) = &mut chain {
+        s.page_limit = 2;
+    }
+    // What one reader alone sees.
+    let mut alone = indexer::Indexer::new(card.clone())?;
+    let mut c0 = Some(start);
+    indexer::scan(&mut alone, &chain, &mut c0).await?;
+    let want_events = alone.events().len();
+    assert!(want_events >= 1, "the sale is on the chain");
+
+    // Two plans: one at its start, one a little further on (as if it had read one page before a restart).
+    let mut ix_a = indexer::Indexer::new(card.clone())?;
+    let mut ix_b = indexer::Indexer::new(card.clone())?;
+    let later = sim_cursor(sim_index(start) + 2);
+    {
+        let mut warm = Some(start);
+        indexer::scan_step(&mut ix_b, &chain, &mut warm).await?;
+        assert_eq!(warm, Some(later));
+    }
+    let before = sim_reads(&chain);
+    let mut cursors = vec![Some(later), Some(start)];
+    let mut scores = HashMap::new();
+    // The plan at its start block has never been read from: it doesn't move, the other moves back to it.
+    let moved = reader::align(&chain, &mut cursors, &[true, false], &[true, true], &mut scores).await;
+    assert_eq!(moved, 1, "the plan that is ahead moves back to the older cursor");
+    assert_eq!(cursors, vec![Some(start), Some(start)]);
+
+    let chain = tokio::sync::Mutex::new(chain);
+    let mut pages = PageCache::default();
+    let res = {
+        let mut ixs: Vec<&mut indexer::Indexer> = vec![&mut ix_b, &mut ix_a];
+        reader::read_pages(&mut pages, &mut ixs, &chain, &mut cursors, 50).await
+    };
+    assert!(res.iter().all(|r| r.is_ok()), "{res:?}");
+    let chain = chain.into_inner();
+    let pages_for_one = (total - sim_index(start)).div_ceil(2) as u32;
+    let used = sim_reads(&chain) - before;
+    assert!(used <= pages_for_one + 1, "one read for both plans: {used} pages asked for, one plan alone needs {pages_for_one}");
+    assert_eq!(cursors[0], cursors[1], "in step from here on");
+    assert_eq!(cursors[0], Some(sim_cursor(total)));
+    assert_eq!(pages.held(), 0, "nothing is kept after a step");
+    // Reading the first pages a second time counted nothing twice.
+    assert_eq!(ix_b.events().len(), want_events, "the plan that was moved back");
+    assert_eq!(ix_a.events().len(), want_events);
+    assert_eq!(ix_b.verified_lanes(&chain).await?.len(), 1);
+    Ok(())
+}
+
+/// Update 109: which cursors move. Close ones join the oldest of their group; a plan far ahead of
+/// a stuck one keeps its own read; a plan that must be left alone (behind the node's history) is
+/// neither moved nor moved to.
+#[test]
+fn close_plans_join_the_oldest_and_far_ones_stay() {
+    use crate::api::reader::plan_moves;
+    let h = |n: usize| Some(sim_cursor(n));
+    let scores: HashMap<Hash, u64> = [(1usize, 100u64), (2, 160), (3, 9_000), (4, 9_050), (5, 40_000)].into_iter().map(|(n, s)| (sim_cursor(n), s)).collect();
+    let all = [true; 5];
+    let m = plan_moves(&[h(2), h(1), h(4), h(3), h(5)], &all, &all, &scores, 6_000);
+    assert_eq!(m, vec![h(1), None, h(3), None, None], "2 joins 1, 4 joins 3, 5 is alone");
+    // Never forward: the oldest of a group stays.
+    let m = plan_moves(&[h(1), h(2)], &[true, true], &[true, true], &scores, 6_000);
+    assert_eq!(m, vec![None, h(1)]);
+    // In step already: nothing moves.
+    assert_eq!(plan_moves(&[h(2), h(2)], &[true, true], &[true, true], &scores, 6_000), vec![None, None]);
+    // A plan behind the node's history is left alone, and nobody is moved back to it.
+    let m = plan_moves(&[h(1), h(2), h(3)], &[false, true, true], &[false, true, true], &scores, 100_000);
+    assert_eq!(m, vec![None, None, h(2)]);
+    // A block the node couldn't place has no score: it stays.
+    let m = plan_moves(&[h(1), Some(sim_cursor(77))], &[true, true], &[true, true], &scores, 6_000);
+    assert_eq!(m, vec![None, None]);
+    // A cursor that was never read from (a new plan's start block) doesn't move, even to an older
+    // block; others still move back to it when it is the older one.
+    let m = plan_moves(&[h(1), h(2)], &[true, false], &[true, true], &scores, 6_000);
+    assert_eq!(m, vec![None, None], "the unread start block stays where it is");
+    let m = plan_moves(&[h(2), h(1)], &[true, false], &[true, true], &scores, 6_000);
+    assert_eq!(m, vec![h(1), None], "the read cursor moves back to the unread start block");
+}
+
+/// Update 109: a page that fails is asked for once in a step, not once for every plan at that
+/// cursor (on 108 each plan waited out the same 60 seconds).
+#[tokio::test]
+async fn a_failed_page_is_asked_for_once_per_step() -> Result<()> {
+    use crate::api::reader::{self, PageCache};
+    let (cx, mut chain) = sim_world("fail-once");
+    let mut st = State::default();
+    v5_tier(&cx, &mut chain, &mut st).await?;
+    let card = make_card(&cx, &st)?;
+    let start: Hash = card.start_hash.parse().unwrap();
+    filler(&mut chain, 2);
+    if let Chain::Sim(s) = &chain {
+        s.drop_reads.store(100, std::sync::atomic::Ordering::Relaxed);
+    }
+    let before = sim_reads(&chain);
+    let chain = tokio::sync::Mutex::new(chain);
+    let (mut a, mut b, mut c) = (indexer::Indexer::new(card.clone())?, indexer::Indexer::new(card.clone())?, indexer::Indexer::new(card)?);
+    let mut cursors = vec![Some(start); 3];
+    let mut pages = PageCache::default();
+    let res = {
+        let mut ixs: Vec<&mut indexer::Indexer> = vec![&mut a, &mut b, &mut c];
+        reader::read_pages(&mut pages, &mut ixs, &chain, &mut cursors, 50).await
+    };
+    assert!(res.iter().all(|r| r.is_err()), "every plan hears of the failure");
+    assert_eq!(sim_reads(&*chain.lock().await) - before, 1, "but the node was asked once");
+    assert_eq!(cursors, vec![Some(start); 3], "nobody moved");
+    Ok(())
+}
+
+/// Update 109 (kaspass.app, Dec 22 and 23, 2026): on a test network Skip ahead also opens when
+/// the node hasn't answered for a few minutes or the reader is more than ten minutes behind. On
+/// mainnet it stays closed unless the saved spot is out of the node's history. On 108 it only
+/// opened for that, so a stuck test site waited 36 hours.
+#[test]
+fn skip_ahead_opens_for_a_stuck_test_site_but_not_on_mainnet() {
+    use crate::api::chainwatch::{skip_open, STUCK_LAG_MS, STUCK_NO_NODE_MS};
+    let now = 1_800_000_000_000;
+    // Behind the node's history: open everywhere, as before.
+    assert!(skip_open(true, true, None, None, now));
+    assert!(skip_open(false, true, None, None, now));
+    // Mainnet: nothing else opens it.
+    assert!(!skip_open(true, false, Some(now - 10 * STUCK_NO_NODE_MS), Some(10 * STUCK_LAG_MS), now));
+    // A test network: the node not answering for long enough, or the reader far behind.
+    assert!(!skip_open(false, false, Some(now - STUCK_NO_NODE_MS + 1), None, now), "not in the first minutes");
+    assert!(skip_open(false, false, Some(now - STUCK_NO_NODE_MS), None, now));
+    assert!(!skip_open(false, false, None, Some(STUCK_LAG_MS - 1), now));
+    assert!(skip_open(false, false, None, Some(STUCK_LAG_MS), now));
+    // Reading fine: closed.
+    assert!(!skip_open(false, false, None, Some(0), now));
+    assert!(!skip_open(false, false, None, None, now));
 }

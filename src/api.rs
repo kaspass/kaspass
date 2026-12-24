@@ -28,6 +28,7 @@ mod cardspec;
 mod payers;
 mod counts;
 pub(crate) mod chainwatch;
+pub(crate) mod reader;
 
 use anyhow::Result;
 use std::sync::Mutex;
@@ -414,9 +415,13 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     // Background: follow the chain and refresh verified passes, for every level. Each level keeps
     // its own cursor; pages read from the node are shared, so extra levels cost little.
     let mut cursors = Vec::new();
+    // Whether each plan's cursor came out of a read (saved progress counts): only those may be
+    // moved back to share a read (update 109, `reader::plan_moves`).
+    let mut was_read = Vec::new();
     for (ix, cache, _) in scanners.iter_mut() {
         let start: kaspa_consensus_core::Hash = ix.card.start_hash.parse().map_err(|_| anyhow::anyhow!("bad start hash in tier card"))?;
         let resumed = cache.as_deref().and_then(|p| ix.load_cache(p));
+        was_read.push(resumed.is_some());
         cursors.push(Some(resumed.unwrap_or(start)));
     }
     if cursors.len() == 1 && scanners[0].1.as_deref().is_some_and(|p| p.exists()) {
@@ -441,13 +446,18 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
     // Update 107: always another node than the current one (the list, then the public resolver).
     let mut plan = chainwatch::NodePlan::new(second.nodes.clone());
     tokio::spawn(async move {
-        let mut pages = PageCache::default();
+        let mut pages = reader::PageCache::default();
+        let mut scores: HashMap<kaspa_consensus_core::Hash, u64> = HashMap::new();
+        let mainnet = reader_state.card.network == "mainnet";
         loop {
-            // The creator approved skipping ahead (update 105): only the plans that are behind move.
+            // The creator approved skipping ahead (update 105): on mainnet only the plans that are
+            // behind the node's history move; on a test network every plan does (update 109), so
+            // a stuck site starts again from now with one read for all its plans.
             if let Some(to) = chainwatch::take_skip() {
                 let behind = chainwatch::behind_levels();
-                for ((ix, _, _), cursor) in scanners.iter_mut().zip(cursors.iter_mut()) {
-                    if behind.contains(&ix.card.covenant_id) {
+                for (((ix, _, _), cursor), read) in scanners.iter_mut().zip(cursors.iter_mut()).zip(was_read.iter_mut()) {
+                    if !mainnet || behind.contains(&ix.card.covenant_id) {
+                        *read = false;
                         eprintln!("chain: plan {} skips ahead from {} to {to}", short_id(&ix.card.covenant_id), cursor.map(|c| c.to_string()).unwrap_or_default());
                         *cursor = Some(to);
                     }
@@ -461,18 +471,31 @@ pub async fn serve(setups: Vec<LevelSetup>, chain: Chain, port: u16, members_htm
             }
             let mut switch = false;
             let mut any_ok = false;
-            for ((ix, cache, snap), cursor) in scanners.iter_mut().zip(cursors.iter_mut()) {
+            // Update 109: plans that are close together read the network once, not once each.
+            {
+                let may_host: Vec<bool> = scanners.iter().map(|(ix, _, _)| !chainwatch::is_behind(&ix.card.covenant_id)).collect();
+                let c = chain.lock().await;
+                let moved = reader::align(&c, &mut cursors, &was_read, &may_host, &mut scores).await;
+                drop(c);
+                if moved > 0 {
+                    eprintln!("chain: {moved} plan(s) moved back a little to share one read of the network with the others (nothing is skipped; a transaction read twice counts once)");
+                }
+            }
+            // One page at a time, so purchases never wait behind a long catch-up, and at most
+            // MAX_PAGES a round: the passes, lanes and saved progress are refreshed after each
+            // round even while a long catch-up is still going.
+            let paged = {
+                let before = cursors.clone();
+                let mut ixs: Vec<&mut Indexer> = scanners.iter_mut().map(|(ix, _, _)| ix).collect();
+                let paged = reader::read_pages(&mut pages, &mut ixs, &chain, &mut cursors, MAX_PAGES).await;
+                for ((read, was), now) in was_read.iter_mut().zip(&before).zip(&cursors) {
+                    *read |= was != now;
+                }
+                paged
+            };
+            for (((ix, cache, snap), cursor), paged) in scanners.iter_mut().zip(cursors.iter_mut()).zip(paged) {
                 let res: Result<()> = async {
-                    // One page at a time, so purchases never wait behind a long catch-up, and at most
-                    // MAX_PAGES a round: the passes, lanes and saved progress are refreshed after each
-                    // round even while a long catch-up is still going.
-                    for _ in 0..MAX_PAGES {
-                        let done = pages.step(ix, &chain, cursor).await?;
-                        progress_now();
-                        if done {
-                            break;
-                        }
-                    }
+                    paged?;
                     let chain = chain.lock().await;
                     let now = chain.now_ms().await?;
                     let mut passes = ix.verified(&chain, now).await?;
@@ -727,42 +750,6 @@ const MAX_PAGES: usize = 50;
 /// stops answering can't hold the chain connection, and every page that needs it, forever).
 const PAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[derive(Default)]
-struct PageCache {
-    pages: HashMap<Option<kaspa_consensus_core::Hash>, Arc<(Vec<(kaspa_consensus_core::tx::Transaction, i64)>, Option<kaspa_consensus_core::Hash>, bool)>>,
-}
-
-impl PageCache {
-    /// Like `scan_step`, but a page another level already read in this pass isn't fetched again.
-    async fn step(&mut self, ix: &mut Indexer, chain: &tokio::sync::Mutex<Chain>, cursor: &mut Option<kaspa_consensus_core::Hash>) -> Result<bool> {
-        let page = match self.pages.get(cursor) {
-            Some(p) => p.clone(),
-            None => {
-                let c = chain.lock().await;
-                let read = tokio::time::timeout(PAGE_TIMEOUT, c.blocks_page(*cursor)).await;
-                drop(c);
-                let p = Arc::new(read.map_err(|_| anyhow::anyhow!("the node took over {} s to answer; trying again", PAGE_TIMEOUT.as_secs()))??);
-                // Only the last few pages are kept: enough for levels that are in step.
-                if self.pages.len() >= 64 {
-                    self.pages.clear();
-                }
-                self.pages.insert(*cursor, p.clone());
-                p
-            }
-        };
-        for (tx, t) in &page.0 {
-            ix.process_at(tx, *t);
-        }
-        let advanced = page.1 != *cursor;
-        *cursor = page.1;
-        Ok(page.2 || !advanced)
-    }
-
-    fn clear(&mut self) {
-        self.pages.clear();
-    }
-}
-
 async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
     let mut synced = true;
     for l in s.levels.iter() {
@@ -786,6 +773,10 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
         // and since when (ms).
         "error": chainwatch::health().0,
         "behind_since_ms": chainwatch::health().1,
+        // Update 109: how far behind the network the reader is (seconds; null until a page was
+        // read), and whether the creator can skip ahead now.
+        "lag_s": chainwatch::lag_ms(wall_ms()).map(|l| l / 1000),
+        "can_skip": chainwatch::can_skip(s.card.network == "mainnet", wall_ms()),
     }))
 }
 

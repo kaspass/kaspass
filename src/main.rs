@@ -644,6 +644,10 @@ struct Sim {
     prune_below: usize,
     /// Tests only: this many next reads fail as if the node link dropped.
     drop_reads: std::sync::atomic::AtomicU32,
+    /// Tests only (update 109): how many pages were asked for, and the most transactions one page
+    /// holds (0 = everything up to the newest, as before), like a node that bounds its answers.
+    reads: std::sync::atomic::AtomicU32,
+    page_limit: usize,
 }
 
 enum Chain {
@@ -751,6 +755,23 @@ impl Chain {
         match self {
             Chain::Live(c) => c.url().unwrap_or_default(),
             Chain::Sim(_) => String::new(),
+        }
+    }
+
+    /// How far along the chain a block is (its blue score; the block's number in the simulator).
+    /// Of two blocks, the one with the lower score is the earlier place to read from (update 109).
+    async fn blue_score(&self, block: Hash) -> Result<u64> {
+        match self {
+            Chain::Live(c) => {
+                use kaspa_rpc_core::api::rpc::RpcApi;
+                Ok(c.get_block(block, false).await?.header.blue_score)
+            }
+            Chain::Sim(s) => {
+                if sim_index(block) < s.prune_below {
+                    bail!("cannot find header {block}");
+                }
+                Ok(sim_index(block) as u64)
+            }
         }
     }
 
@@ -931,9 +952,14 @@ impl Chain {
                     let t = blk.header.timestamp as i64;
                     for rtx in blk.transactions {
                         if let Ok(tx) = Transaction::try_from(rtx) {
-                            let full = kaspa_consensus_core::hashing::tx::hash(&tx);
                             let v = bodies.entry(tx.id()).or_default();
-                            if !v.iter().any(|(x, _)| kaspa_consensus_core::hashing::tx::hash(x) == full) {
+                            // The full hash (which covers the unlock data) is only worked out when
+                            // two bodies share an id; nearly always there is one (update 109: on a
+                            // busy network this halves the hashing for every page).
+                            if v.is_empty() || {
+                                let full = kaspa_consensus_core::hashing::tx::hash(&tx);
+                                !v.iter().any(|(x, _)| kaspa_consensus_core::hashing::tx::hash(x) == full)
+                            } {
                                 v.push((tx, t));
                             }
                         }
@@ -963,6 +989,7 @@ impl Chain {
                 Ok((txs, Some(last), caught_up))
             }
             Chain::Sim(s) => {
+                s.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if s.drop_reads.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                     s.drop_reads.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                     bail!("WebSocket is not connected (simulated)");
@@ -971,13 +998,14 @@ impl Chain {
                     bail!("cannot find header {}", cursor.unwrap_or_default());
                 }
                 let from = cursor.map(sim_index).unwrap_or(0).min(s.blocks.len());
-                let txs = s.blocks[from..]
+                let to = if s.page_limit > 0 { (from + s.page_limit).min(s.blocks.len()) } else { s.blocks.len() };
+                let txs = s.blocks[from..to]
                     .iter()
                     .cloned()
-                    .zip(s.block_times[from..].iter().copied())
+                    .zip(s.block_times[from..to].iter().copied())
                     .filter(|(tx, _)| !s.rejected.contains(&tx.id()))
                     .collect();
-                Ok((txs, Some(sim_cursor(s.blocks.len())), true))
+                Ok((txs, Some(sim_cursor(to)), to == s.blocks.len()))
             }
         }
     }
@@ -2710,7 +2738,7 @@ async fn simulate() -> Result<()> {
     for (i, w) in [&cx.creator, &cx.alice, &cx.bob].into_iter().enumerate() {
         utxos.insert(TransactionOutpoint::new(Hash::from_bytes([i as u8 + 1; 32]), 0), UtxoEntry::new(1_000 * SOMPI, w.spk.clone(), 0, false, None));
     }
-    let mut chain = Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default() });
+    let mut chain = Chain::Sim(Sim { utxos, now: 1_800_000_000_000, blocks: vec![], block_times: vec![], clock: None, rejected: Default::default(), prune_below: 0, drop_reads: Default::default(), reads: Default::default(), page_limit: 0 });
     let mut st = State::default();
     let adv = |c: &mut Chain, mins: i64| {
         if let Chain::Sim(s) = c {

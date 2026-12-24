@@ -21,6 +21,15 @@
 //! backlog of 41 hours can't be read on a slow node, and nothing on a test network matters.
 //! Mainnet keeps the pruning point, so as little as possible is skipped.
 //!
+//! Update 109 (Testnet-10, Dec 21 to 23, 2026, about 1,000 transactions a second): a site whose
+//! node didn't answer in time ("node_not_answering") could not be skipped ahead, because the
+//! saved spot was still in the node's history; it took 36 hours until it wasn't. On a test network
+//! Skip ahead now also opens when no page was read for a few minutes, or when the newest
+//! transaction read is more than ten minutes old, and it moves every plan (they then share one
+//! read, see `reader.rs`). Mainnet keeps its rule: only a plan behind the node's history skips.
+//! `/v1/health` says how far behind the reader is (`lag_s`) and whether Skip ahead is open
+//! (`can_skip`).
+//!
 //! Smaller reads while behind: none of the node's calls the reader uses takes a limit
 //! (`get_virtual_chain_from_block` and its v2 take only a confirmation count, `get_blocks` only a
 //! low hash), so a page is as big as the node makes it. The reader's own bound is MAX_PAGES pages
@@ -157,6 +166,57 @@ pub fn health() -> (Option<&'static str>, Option<i64>) {
 #[cfg(test)]
 pub fn error_of(level: &str) -> Option<&'static str> {
     with(|m| m.get(level).and_then(|s| s.error))
+}
+
+/// Whether this plan's saved spot is out of the node's history.
+pub fn is_behind(level: &str) -> bool {
+    with(|m| m.get(level).is_some_and(|s| s.error == Some(BEHIND)))
+}
+
+/// When the newest transaction the reader has read was mined (ms), or the wall clock at the last
+/// page that reached the newest block. 0 until a page was read.
+static NEWEST_READ_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// After every page: how new what was read is.
+pub fn note_page(newest_block_ms: Option<i64>, caught_up: bool, now_ms: i64) {
+    if caught_up {
+        NEWEST_READ_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+    } else if let Some(t) = newest_block_ms {
+        NEWEST_READ_MS.store(t, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// How far behind the network the reader is (ms), if a page was read since the site started.
+pub fn lag_ms(now_ms: i64) -> Option<i64> {
+    match NEWEST_READ_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        t => Some((now_ms - t).max(0)),
+    }
+}
+
+/// On a test network: no page read for this long means stuck (shorter than the watchdog's ten
+/// minutes, which restarts the site and with it this count).
+pub const STUCK_NO_NODE_MS: i64 = 3 * 60 * 1000;
+/// On a test network: the newest transaction read being this old means the site isn't keeping up.
+pub const STUCK_LAG_MS: i64 = 10 * 60 * 1000;
+
+/// Whether Skip ahead is open (the rule by itself, for tests). Mainnet: only behind the node's
+/// history. A test network also: the node hasn't answered for a few minutes, or the reader is
+/// more than ten minutes behind.
+pub fn skip_open(mainnet: bool, behind: bool, no_node_since_ms: Option<i64>, lag_ms: Option<i64>, now_ms: i64) -> bool {
+    if behind {
+        return true;
+    }
+    if mainnet {
+        return false;
+    }
+    no_node_since_ms.is_some_and(|t| now_ms - t >= STUCK_NO_NODE_MS) || lag_ms.is_some_and(|l| l >= STUCK_LAG_MS)
+}
+
+/// Whether the creator may skip ahead now.
+pub fn can_skip(mainnet: bool, now_ms: i64) -> bool {
+    let (err, since) = health();
+    skip_open(mainnet, err == Some(BEHIND), if err == Some(NO_NODE) { since } else { None }, lag_ms(now_ms), now_ms)
 }
 
 /// Plans whose saved spot the node no longer has.
@@ -297,15 +357,17 @@ pub struct SkipRequest {
     session: String,
 }
 
-/// `POST /v1/creator/skip-ahead {session}`: only while the site is behind the node's history.
-/// Moves the saved spot to the node's oldest kept block on mainnet, or its newest block on a test
-/// network (update 107). Payments in the gap won't show.
+/// `POST /v1/creator/skip-ahead {session}`: only while the site is behind the node's history, or,
+/// on a test network, stuck (update 109, `can_skip`). Moves the saved spot to the node's oldest
+/// kept block on mainnet, or its newest block on a test network (update 107). Payments in the gap
+/// won't show.
 pub(super) async fn creator_skip(State(s): State<AppState>, Json(req): Json<SkipRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     let who = creator_of(&s, &req.session)?;
-    if behind_levels().is_empty() {
+    let mainnet = s.card.network == "mainnet";
+    if !can_skip(mainnet, wall_ms()) {
         return Err(bad("this site isn't behind the network; nothing to skip"));
     }
-    let kind = skip_to(s.card.network == "mainnet");
+    let kind = skip_to(mainnet);
     let to = crate::skip_point(&*s.chain.lock().await, kind).await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("the node didn't say where to skip to ({e}); try again in a minute")))?;
     *SKIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
     let line = format!("{} skip ahead approved by the creator ({who}): the saved spot moves to {} {to}; payments before it won't show", utc_iso(wall_ms()), kind.words());

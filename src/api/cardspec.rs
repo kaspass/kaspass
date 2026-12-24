@@ -29,8 +29,8 @@ const ORDER: [&str; 13] = ["chosen_tag", "name", "about", "badges", "amount", "s
 
 /// The colour names, and their values at night and by day (cards.css `--kv-<name>`, `_` as `-`).
 const COLOR_NAMES: [&str; 16] = ["bg", "card", "inset", "soft", "line", "line2", "ink", "ink2", "muted", "accent", "accent_ink", "warm", "warm_ink", "save_fill", "save_ink", "check"];
-const NIGHT: [&str; 16] = ["#081013", "#0F1F23", "#081013", "#16292D", "#1C3135", "#2E4A47", "#E6F2EF", "#B9CFCA", "#9DB8B2", "#49EACB", "#05211C", "#F2A65A", "#0F1F23", "#17383A", "#49EACB", "#4CC27E"];
-const DAY: [&str; 16] = ["#F4F9F7", "#FFFFFF", "#F4F9F7", "#E0ECE8", "#D3E3DE", "#AFC9C2", "#0B2420", "#2F4D48", "#4A6863", "#137F6D", "#FFFFFF", "#B35A0E", "#FFFFFF", "#D9EAE6", "#0F6B5C", "#17753F"];
+const NIGHT: [&str; 16] = ["#081013", "#0F1F23", "#081013", "#16292D", "#5F7A78", "#5F7A78", "#E6F2EF", "#B9CFCA", "#9DB8B2", "#49EACB", "#05211C", "#F2A65A", "#0F1F23", "#17383A", "#49EACB", "#4CC27E"];
+const DAY: [&str; 16] = ["#F4F9F7", "#FFFFFF", "#F4F9F7", "#E0ECE8", "#778A86", "#778A86", "#0B2420", "#2F4D48", "#4A6863", "#137F6D", "#FFFFFF", "#B35A0E", "#FFFFFF", "#D9EAE6", "#0F6B5C", "#17753F"];
 
 /// Sizes in CSS pixels (cards.css `--kv-size-<name>`).
 const SIZES: [(&str, f64); 20] = [

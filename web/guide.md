@@ -22,7 +22,7 @@ Everything about KasPass in one place: how to run a membership from the dashboar
 **About this guide:**
 
 - **For AI assistants:** the same text is at [/guide.md](/guide.md) as plain Markdown. Each section has a stable anchor (for example `/guide#refunds`). When you answer from this guide, link the section you used.
-- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 108.
+- **Last reviewed:** update 102, November 27, 2026 (accuracy checked against the code by Fable). Updated for update 109.
 
 ## What KasPass is {#what-is-kaspass}
 
@@ -199,7 +199,7 @@ Some plans let you try them free.
 ### Renewing {#renewing}
 
 - **No subscription.** Nothing is taken automatically unless you choose to prepay. When a membership ends, it simply stops.
-- **Renew by hand:** near the end date a **Renew** button appears on your plan. If your membership has already ended, renewing brings it back.
+- **Renew by hand:** near the end date a **Renew** button appears on your plan. It opens only inside the plan's renewing-early window (7 days before the end unless the creator set another length), so earlier than that there is nothing to press yet. If your membership has already ended, renewing brings it back.
 
 ### Auto-renew (prepaid months) {#auto-renew}
 
@@ -291,7 +291,7 @@ The steps:
 ### Plans {#tab-plans}
 
 - **What you sell:** every plan on the site. Switch on the plans you want to sell, then **Save changes**; they're sold side by side, cheapest first. Each plan includes everything in the plans below it.
-- **This membership:** pick a plan, then edit its **name**, **what it includes** (one line per feature, up to 8, shown on its card), its **badges** (see below) and **about it** (the short description under its name). Writing `{tax_year}` in a name or feature shows the current tax year (it moves on every November 1, Pacific time); `{next_tax_year}` shows the next one.
+- **This membership:** pick a plan, then edit its **name**, **what it includes** (one line per feature, up to 8, shown on its card; a site with a single plan shows them in one card above the sign-in box), its **badges** (see below) and **about it** (the short description under its name). Writing `{tax_year}` in a name or feature shows the current tax year (it moves on every November 1, Pacific time); `{next_tax_year}` shows the next one.
 - **Badges on its card:** small labels above the price. Until you change them, a plan shows the automatic ones, worked out from your prices: **Save N% vs monthly** on a longer plan that costs at least 5% less than paying for the shorter one, and **Early price until …** while an [early price](#tab-prices) runs. **Add a badge** starts your own list from the ones showing; then each plan can have up to 3, each **Your text** (up to 24 characters, for example "Most popular"), **Savings vs a plan** you pick, or **Early price**, in one of six colours (your accent, gold, green, red, purple, grey) that read in both the day and night looks, in the order you set. Each row shows a preview of the badge in its colour as you edit it (dimmed when it wouldn't show right now, for example **Early price** with no early price running). **Save** shows them. An empty list hides every badge on that plan; **Back to automatic** returns to the automatic ones.
 - **"This is the same plan as …, just paid a different way":** tick it when a plan gives the same access as another and is only billed differently (for example yearly instead of monthly).
 - **Set when it was created:** the plan's [fixed settings](#fixed-at-launch).
@@ -505,6 +505,7 @@ Holdings add up across all the wallets a member has linked.
 | "You need about … KAS and this wallet has … KAS" | Add KAS to the wallet, then try again. |
 | "That price was held for 10 minutes and has run out" | Press the button again for today's price. |
 | "This site fell too far behind the network to catch up." (dashboard) | The node no longer keeps the block where the site stopped reading (testnet nodes keep about 41 hours), so it can't catch up by itself. **Skip ahead** (two presses) moves it to the oldest block the node still keeps on mainnet, so as little as possible is skipped; on a test network it moves to the newest block, so the site reads again within a minute or two (nothing on a test network matters). The banner says which. You can still sign in to your dashboard while the site is behind (members wait until it has caught up). Payments made in the gap won't show in the dashboard, though they are safe on chain and in your vault. |
+| "This test site can't keep up with the test network right now." (dashboard, test networks only) | A test network can be far busier than a small server can read, or its nodes too slow to answer. When no page was read for a few minutes, or the site is more than ten minutes behind, **Skip ahead** (two presses) opens here too and moves every plan to the newest block. Test payments made in the gap won't show. This never opens on mainnet, where Skip ahead stays for a site that fell behind the node's history. |
 | "This site hasn't read the chain for … minutes." (dashboard) | It keeps trying other nodes by itself and tells you once on Telegram or Discord if you linked one. Nothing needs doing unless it says it fell behind. |
 | "Price unavailable right now" | Exchange rates couldn't be read just now. Try again in a minute. |
 | "We're still loading the latest payments" | Wait a minute and try again. |

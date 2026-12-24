@@ -566,11 +566,29 @@ const leaks = require('./leaks.js');
     await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
     const slow = await p.evaluate(() => ({ on: !document.querySelector('#chainBanner').classList.contains('hidden'), t: document.querySelector('#chainTitle').textContent, skip: !document.querySelector('#chainSkipBox').classList.contains('hidden') }));
     check('chain (105): an hour without a read shows a banner, with no skip button', slow.on && !slow.skip && /hasn't read the chain for 66 minutes/.test(slow.t), slow);
+    // Update 109: a stuck test site (the server says can_skip) gets the Skip ahead box too, with its own words.
+    await ctx.unroute(/\/v1\/health(\?|$)/);
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: false, network: 'testnet-10', error: 'node_not_answering', behind_since_ms: Date.now() - 4e5, last_read_s_ago: 200, lag_s: null, can_skip: true }) }));
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    const stuck = await p.evaluate(() => ({ on: !document.querySelector('#chainBanner').classList.contains('hidden'), t: document.querySelector('#chainTitle').textContent, x: document.querySelector('#chainText').textContent, skip: !document.querySelector('#chainSkipBox').classList.contains('hidden'), test: !document.querySelector('#chainSkipTest').classList.contains('hidden') }));
+    check('chain (109): a stuck test site says so and offers Skip ahead', stuck.on && stuck.skip && stuck.test && /can't keep up with the test network/.test(stuck.t) && /aren't answering in time/.test(stuck.x), stuck);
+    await ctx.unroute(/\/v1\/health(\?|$)/);
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: true, network: 'testnet-10', error: null, behind_since_ms: null, last_read_s_ago: 2, lag_s: 1500, can_skip: true }) }));
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    const lagging = await p.evaluate(() => ({ x: document.querySelector('#chainText').textContent, skip: !document.querySelector('#chainSkipBox').classList.contains('hidden') }));
+    check('chain (109): a test site that reads but is far behind says how far, and offers Skip ahead', lagging.skip && /about 25 minutes behind/.test(lagging.x), lagging);
+    await ctx.unroute(/\/v1\/health(\?|$)/);
+    await ctx.route(/\/v1\/health(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, synced: false, network: 'mainnet', error: 'node_not_answering', behind_since_ms: Date.now() - 4e5, last_read_s_ago: 200, lag_s: null, can_skip: false }) }));
+    await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
+    check('chain (109): on mainnet the same trouble offers no Skip ahead', await p.evaluate(() => document.querySelector('#chainSkipBox').classList.contains('hidden')));
     await ctx.unroute(/\/v1\/health(\?|$)/); await ctx.unroute(/\/v1\/creator\/skip-ahead(\?|$)/);
     await p.evaluate(() => loadChain()); await p.waitForTimeout(400);
     check('chain (105): no banner on a healthy site', await p.evaluate(() => document.querySelector('#chainBanner').classList.contains('hidden')));
     const h105 = await p.evaluate(async () => await (await fetch('/v1/health')).json());
     check('/v1/health (105): has error and behind_since_ms (null when reading fine)', 'error' in h105 && 'behind_since_ms' in h105 && h105.error === null, h105);
+    check('/v1/health (109): has lag_s and can_skip, and a site that reads fine can\'t skip', 'lag_s' in h105 && h105.can_skip === false && (h105.lag_s === null || h105.lag_s < 120), h105);
+    const noSkip = await p.evaluate(async () => { const s = new URLSearchParams(location.search).get('session') || (typeof session !== 'undefined' ? session : ''); const r = await fetch('/v1/creator/skip-ahead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: s }) }); return { status: r.status, text: await r.text() }; });
+    check('skip ahead (109): the server refuses it while the site reads fine', noSkip.status >= 400 && /nothing to skip|sign in/i.test(noSkip.text), noSkip);
     // The tax download and the partner feed carry payer_kind as a new field; `kind` stays.
     const feed = await p.evaluate(async () => {
       const csv = await (await fetch('/v1/creator/payments.csv', { headers: { 'x-kaspass-session': session } })).text();

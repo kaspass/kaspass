@@ -19,7 +19,7 @@
 /* Kaspa Vision: night, and day ([data-theme="light"]). */
 :root[data-cards="kaspa-vision"] {
   /* card_spec colors.night (6-digit hex, the spec's names) */
-  --kv-bg: #081013; --kv-card: #0F1F23; --kv-inset: #081013; --kv-soft: #16292D; --kv-line: #1C3135; --kv-line2: #2E4A47;
+  --kv-bg: #081013; --kv-card: #0F1F23; --kv-inset: #081013; --kv-soft: #16292D; --kv-line: #5F7A78; --kv-line2: #5F7A78;
   --kv-ink: #E6F2EF; --kv-ink2: #B9CFCA; --kv-muted: #9DB8B2; --kv-accent: #49EACB; --kv-accent-ink: #05211C;
   --kv-warm: #F2A65A; --kv-warm-ink: #0F1F23; --kv-save-fill: #17383A; --kv-save-ink: #49EACB; --kv-check: #4CC27E;
   /* card_spec sizes (CSS pixels) and weights */
@@ -29,9 +29,11 @@
   --kv-size-button-h: 48px; --kv-size-button: 15px; --kv-size-highlight: 2px; --kv-size-offer-radius: 14px; --kv-size-offer-pad: 16px;
   --kv-size-mark: 28px; --kv-size-mark-gap: 8px;
   --kv-w-name: 700; --kv-w-amount: 700; --kv-w-unit: 700; --kv-w-includes: 600; --kv-w-badge: 600; --kv-w-button: 600;
-  /* The page's own variables, from the values above. */
-  --bg: var(--kv-bg); --panel: var(--kv-card); --line: var(--kv-line); --text: var(--kv-ink); --muted: var(--kv-muted);
-  --teal: var(--kv-accent); --teal-dim: var(--kv-line2); --accent-ink: var(--kv-accent-ink); --strip: #0B171A;
+  /* The page's own variables, from the values above. The page's dividers (--line, --teal-dim) keep
+     their own soft colours since update 109: the card's edges (--kv-line, --kv-line2) were raised to
+     3:1 against the card and the page, which would be too heavy for a divider. Not in card_spec. */
+  --bg: var(--kv-bg); --panel: var(--kv-card); --line: #1C3135; --text: var(--kv-ink); --muted: var(--kv-muted);
+  --teal: var(--kv-accent); --teal-dim: #2E4A47; --accent-ink: var(--kv-accent-ink); --strip: #0B171A;
   --cs-card: var(--kv-card); --cs-inset: var(--kv-inset); --cs-ink2: var(--kv-ink2); --cs-warm: var(--kv-warm); --cs-soft: var(--kv-soft);
   --kp-mark: url("/assets/kaspa-mark-on-dark.svg");
   /* The whole pay page in kaspa.vision's lettering (card_spec fonts). */
@@ -41,9 +43,10 @@
 }
 :root[data-cards="kaspa-vision"][data-theme="light"] {
   /* card_spec colors.day */
-  --kv-bg: #F4F9F7; --kv-card: #FFFFFF; --kv-inset: #F4F9F7; --kv-soft: #E0ECE8; --kv-line: #D3E3DE; --kv-line2: #AFC9C2;
+  --kv-bg: #F4F9F7; --kv-card: #FFFFFF; --kv-inset: #F4F9F7; --kv-soft: #E0ECE8; --kv-line: #778A86; --kv-line2: #778A86;
   --kv-ink: #0B2420; --kv-ink2: #2F4D48; --kv-muted: #4A6863; --kv-accent: #137F6D; --kv-accent-ink: #FFFFFF;
   --kv-warm: #B35A0E; --kv-warm-ink: #FFFFFF; --kv-save-fill: #D9EAE6; --kv-save-ink: #0F6B5C; --kv-check: #17753F;
+  --line: #D3E3DE; --teal-dim: #AFC9C2;
   --strip: #E9F3F0;
   --kp-mark: url("/assets/kaspa-mark-on-light.svg");
 }
@@ -194,7 +197,7 @@
 :root[data-cards="kaspa-vision"] .lvl .lp .per { font: 400 var(--kv-size-per)/1.3 var(--font-body); letter-spacing: 0; color: var(--kv-muted); white-space: nowrap; margin-left: 2px; }
 :root[data-cards="kaspa-vision"] .lvl .lp s { font: 400 15px/1 var(--font-body); letter-spacing: 0; color: var(--kv-muted); }
 :root[data-cards="kaspa-vision"] .lvl .fiatline, :root[data-cards="kaspa-vision"] .lvl .cvline { margin: 0; font: 400 var(--kv-size-set-at)/1.45 var(--font-body); letter-spacing: 0; color: var(--kv-muted); }
-:root[data-cards="kaspa-vision"] .lvl .fiatline s, :root[data-cards="kaspa-vision"] .lvl .fiatline s.cs-reg { font: inherit; color: inherit; opacity: .8; margin: 0 2px; }
+:root[data-cards="kaspa-vision"] .lvl .fiatline s, :root[data-cards="kaspa-vision"] .lvl .fiatline s.cs-reg { font: inherit; color: inherit; margin: 0 2px; }
 :root[data-cards="kaspa-vision"] .lvl .kasline.fnote { margin: 0; font: 400 var(--kv-size-note)/1.45 var(--font-body); letter-spacing: 0; color: var(--kv-ink2); }
 :root[data-cards="kaspa-vision"] .lvl .also { margin: 0; font-size: var(--kv-size-note); color: var(--kv-muted); }
 

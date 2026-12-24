@@ -200,7 +200,18 @@ mod tests {
         }
         assert!(!partner.contains("empty for an automatic badge"), "#partner-sites still says automatic badges have no tone");
         assert!(section("currency-display").contains("official Kaspa mark"));
-        assert!(GUIDE_MD.contains("Updated for update 108."));
+        assert!(GUIDE_MD.contains("Updated for update 109."));
+    }
+
+    /// Update 109: the guide says Skip ahead also opens for a stuck test site (never on mainnet),
+    /// that Renew only opens inside the renewing-early window, and where a one-plan site shows a
+    /// plan's lines.
+    #[test]
+    fn guide_describes_update_109() {
+        let row = GUIDE_MD.lines().find(|l| l.contains("can't keep up with the test network")).expect("the stuck test site row");
+        assert!(row.contains("moves every plan to the newest block") && row.contains("never opens on mainnet"), "{row}");
+        assert!(section("renewing").contains("only inside the plan's renewing-early window"));
+        assert!(GUIDE_MD.contains("a site with a single plan shows them in one card above the sign-in box"));
     }
 
     /// Update 107: the Skip ahead message row says where it goes on each network.
